@@ -11,7 +11,7 @@ enum TestError {
     Diagram(#[from] sql2mermaid::Error),
 }
 
-const HEADER: &str = "---\nconfig:\n  layout: dagre\n  theme: default\n  look: classic\n---\nerDiagram\n  direction LR\n";
+const HEADER: &str = "erDiagram\n  direction LR\n";
 
 fn render(schema: &str, selection: &[&str]) -> Result<String, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;

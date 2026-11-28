@@ -26,13 +26,7 @@ let diagram = sql2mermaid::diagram(
     &database,
     &[TargetName::new("users", false), TargetName::new("posts", false)],
 )?;
-assert_eq!(diagram.to_string(), r#"---
-config:
-  layout: dagre
-  theme: default
-  look: classic
----
-erDiagram
+assert_eq!(diagram.to_string(), r#"erDiagram
   direction LR
   v0["users"] {
       int id PK
@@ -48,12 +42,6 @@ erDiagram
 ```
 
 ```mermaid
----
-config:
-  layout: dagre
-  theme: default
-  look: classic
----
 erDiagram
   direction LR
   v0["users"] {
