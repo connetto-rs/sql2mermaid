@@ -1,0 +1,38 @@
+[package]
+name = "sql2mermaid"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+authors = ["Luca Cappelletti"]
+license = "MIT"
+repository = "https://github.com/connetto-rs/sql2mermaid"
+description = "Mermaid entity diagrams from SQL schemas"
+readme = "README.md"
+keywords = ["sql", "mermaid", "diagram", "schema"]
+categories = ["database", "visualization"]
+
+[dependencies]
+sql-traits = { git = "https://github.com/connetto-rs/sql-traits", branch = "main" }
+mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
+
+[patch.crates-io]
+sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
+
+[lints.rust]
+missing_docs = "forbid"
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "forbid"
+bare_urls = "forbid"
+unescaped_backticks = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
