@@ -29,6 +29,7 @@ merman-export = { version = "0.11", default-features = false, features = ["bundl
 dioxus = { version = "0.7", features = ["web"] }
 dioxus-code = { version = "0.1", default-features = false, features = ["lang-sql"] }
 dioxus-code-editor = "0.1"
+dioxus-free-icons = { version = "0.10", features = ["font-awesome-solid", "font-awesome-brands"] }
 
 base64 = "0.22"
 serde_json = "1"

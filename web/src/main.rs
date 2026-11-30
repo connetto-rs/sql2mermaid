@@ -1,6 +1,8 @@
 //! sql2mermaid web app. Draws the Mermaid entity diagram of pasted SQL,
 //! entirely client-side in WebAssembly.
 
+mod examples;
+mod highlight;
 mod render;
 
 use std::collections::BTreeSet;
@@ -8,21 +10,25 @@ use std::rc::Rc;
 
 use base64::Engine;
 use dioxus::prelude::*;
+use dioxus_code::advanced::{CodeThemeStyles, TokenSpan};
 use dioxus_code::{CodeTheme, Theme};
 use dioxus_code_editor::{CodeEditor, Language};
+use dioxus_free_icons::Icon;
+use dioxus_free_icons::icons::fa_brands_icons::FaGithub;
+use dioxus_free_icons::icons::fa_solid_icons::{
+    FaCartShopping, FaCheck, FaCopy, FaDatabase, FaDownload, FaFeather, FaHeart, FaLayerGroup,
+    FaPenNib, FaSitemap, FaTriangleExclamation,
+};
 use mermaid_builder::prelude::Direction;
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, SettingsBuilder};
 
+use crate::examples::{EXAMPLES, ExampleIcon};
+use crate::highlight::mermaid_segments;
 use crate::render::{Dialect, Drawing, Painter, draw, font_faces};
 
 const REPO_URL: &str = "https://github.com/connetto-rs/sql2mermaid";
+const SPONSOR_URL: &str = "https://github.com/sponsors/LucaCappelletti94";
 const MERMAID_URL: &str = "https://mermaid.js.org/syntax/entityRelationshipDiagram.html";
-
-const EXAMPLE: &str = "CREATE TABLE users (id INT PRIMARY KEY, email TEXT NOT NULL UNIQUE);
-CREATE TABLE posts (id INT PRIMARY KEY, author_id INT NOT NULL REFERENCES users, title TEXT);
-CREATE TABLE likes (post_id INT REFERENCES posts, user_id INT REFERENCES users,
-                    PRIMARY KEY (post_id, user_id));
-";
 
 const COLUMNS: &[(Columns, &str)] = &[(Columns::All, "All"), (Columns::Keys, "Keys only")];
 const COMMENTS: &[(Comments, &str)] = &[
@@ -60,15 +66,42 @@ fn code_theme() -> CodeTheme {
     CodeTheme::system(Theme::GITHUB_LIGHT, Theme::GITHUB_DARK)
 }
 
-/// Copies `text` to the clipboard. `navigator.clipboard` needs a secure
-/// context and a user gesture, so this runs inside an `onclick`.
-fn copy_to_clipboard(text: &str) {
+/// The boxes whose text a corner button copies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copied {
+    /// The SQL in the editor.
+    Sql,
+    /// The Mermaid text of the diagram.
+    Mermaid,
+}
+
+/// Copies `text` to the clipboard and marks `target` as copied once it is.
+/// `navigator.clipboard` exists only in a secure context, so over plain HTTP
+/// the text goes through a hidden text area and `execCommand("copy")`.
+fn copy_to_clipboard(text: &str, target: Copied, mut copied: Signal<Option<Copied>>) {
     let Ok(literal) = serde_json::to_string(text) else { return };
     spawn(async move {
-        if let Err(error) =
-            document::eval(&format!("navigator.clipboard.writeText({literal});")).await
-        {
-            dioxus::logger::tracing::warn!("copying the Mermaid text failed: {error}");
+        let script = format!(
+            r#"const text = {literal};
+if (window.isSecureContext && navigator.clipboard) {{
+    await navigator.clipboard.writeText(text);
+    return true;
+}}
+const area = document.createElement("textarea");
+area.value = text;
+area.setAttribute("readonly", "");
+area.style.position = "fixed";
+area.style.opacity = "0";
+document.body.appendChild(area);
+area.select();
+const copied = document.execCommand("copy");
+area.remove();
+return copied;"#
+        );
+        match document::eval(&script).await {
+            Ok(outcome) if outcome.as_bool() == Some(true) => copied.set(Some(target)),
+            Ok(_) => dioxus::logger::tracing::warn!("the browser refused to copy"),
+            Err(error) => dioxus::logger::tracing::warn!("copying failed: {error}"),
         }
     });
 }
@@ -78,18 +111,31 @@ fn svg_data_url(svg: &str) -> String {
     format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
 }
 
+/// Font Awesome glyph for an example pill.
+fn example_icon(icon: ExampleIcon) -> Element {
+    match icon {
+        ExampleIcon::Blog => rsx! { Icon { width: 12, height: 12, icon: FaPenNib } },
+        ExampleIcon::Shop => rsx! { Icon { width: 12, height: 12, icon: FaCartShopping } },
+        ExampleIcon::Organisation => rsx! { Icon { width: 12, height: 12, icon: FaSitemap } },
+        ExampleIcon::Schemas => rsx! { Icon { width: 12, height: 12, icon: FaLayerGroup } },
+        ExampleIcon::Sqlite => rsx! { Icon { width: 12, height: 12, icon: FaFeather } },
+        ExampleIcon::MySql => rsx! { Icon { width: 12, height: 12, icon: FaDatabase } },
+    }
+}
+
 #[component]
 fn App() -> Element {
     let painter = use_hook(|| Painter::new().map(Rc::new).map_err(|error| error.to_string()));
-    let mut sql = use_signal(|| EXAMPLE.to_owned());
-    let dialect = use_signal(Dialect::default);
+    let mut sql = use_signal(|| EXAMPLES[0].sql.to_owned());
+    let mut dialect = use_signal(|| EXAMPLES[0].dialect);
+    let mut active_example = use_signal(|| Some(0));
     let columns = use_signal(Columns::default);
     let comments = use_signal(Comments::default);
     let outside = use_signal(OutsideReferences::default);
     let labels = use_signal(Labels::default);
     let direction = use_signal(Direction::default);
-    let hidden = use_signal(BTreeSet::<String>::new);
-    let mut copied = use_signal(|| false);
+    let mut hidden = use_signal(BTreeSet::<String>::new);
+    let mut copied = use_signal(|| None::<Copied>);
 
     let outcome = use_memo(move || {
         let painter = painter.as_ref().map_err(Clone::clone)?;
@@ -108,26 +154,48 @@ fn App() -> Element {
     use_effect(move || {
         if let Ok(drawing) = &*outcome.read() {
             last_good.set(Some(drawing.clone()));
-            copied.set(false);
+            copied.set(None);
         }
     });
 
     let error = outcome.read().as_ref().err().cloned();
     let shown = last_good.read().clone();
+    let theme = code_theme();
 
     rsx! {
         FontFaces {}
+        CodeThemeStyles { theme }
         main {
             header {
-                h1 { "sql2mermaid" }
+                div { class: "subtitle-row",
+                    h1 { "sql2mermaid" }
+                    nav { class: "topbar-actions", aria_label: "Project resources",
+                        a {
+                            class: "icon-link",
+                            href: REPO_URL,
+                            target: "_blank",
+                            rel: "noopener",
+                            title: "GitHub repository. Opens in a new tab.",
+                            "aria-label": "GitHub repository. Opens in a new tab.",
+                            Icon { width: 15, height: 15, icon: FaGithub }
+                        }
+                        a {
+                            class: if shown.is_some() { "icon-link heartbtn heart-attention" } else { "icon-link heartbtn" },
+                            href: SPONSOR_URL,
+                            target: "_blank",
+                            rel: "noopener",
+                            title: "Support this project. Opens in a new tab.",
+                            "aria-label": "Support this project. Opens in a new tab.",
+                            Icon { width: 15, height: 15, icon: FaHeart }
+                        }
+                    }
+                }
                 p { class: "tagline",
                     "Paste "
                     code { "CREATE TABLE" }
                     " statements and get their "
                     a { href: MERMAID_URL, target: "_blank", rel: "noopener", "Mermaid entity diagram" }
-                    ", drawn in your browser. Nothing leaves the page. "
-                    a { href: REPO_URL, target: "_blank", rel: "noopener", "Source on GitHub" }
-                    "."
+                    ", drawn in your browser. Nothing leaves the page."
                 }
             }
             section { class: "controls", aria_label: "Diagram settings",
@@ -139,15 +207,40 @@ fn App() -> Element {
                 {choice("Direction", direction, DIRECTIONS)}
             }
             div { class: "layout",
-                section { class: "pane input",
-                    h2 { "SQL" }
-                    CodeEditor {
-                        value: sql(),
-                        language: Language::Sql,
-                        theme: code_theme(),
-                        aria_label: "SQL schema",
-                        placeholder: "CREATE TABLE ...",
-                        oninput: move |value: String| sql.set(value),
+                section { class: "pane input", aria_label: "SQL schema",
+                    div { class: "pills", role: "group", aria_label: "Examples",
+                        for (index, example) in EXAMPLES.iter().enumerate() {
+                            button {
+                                r#type: "button",
+                                class: if active_example() == Some(index) { "pill active" } else { "pill" },
+                                title: "{example.description}",
+                                aria_label: "Load the {example.label} example",
+                                "aria-pressed": (active_example() == Some(index)).to_string(),
+                                onclick: move |_| {
+                                    sql.set(example.sql.to_owned());
+                                    dialect.set(example.dialect);
+                                    hidden.write().clear();
+                                    active_example.set(Some(index));
+                                },
+                                {example_icon(example.icon)}
+                                "{example.label}"
+                            }
+                        }
+                    }
+                    div { class: "boxed",
+                        CodeEditor {
+                            value: sql(),
+                            language: Language::Sql,
+                            theme,
+                            aria_label: "SQL schema",
+                            placeholder: "CREATE TABLE ...",
+                            oninput: move |value: String| {
+                                sql.set(value);
+                                active_example.set(None);
+                                copied.set(None);
+                            },
+                        }
+                        {copy_button(sql(), Copied::Sql, copied, "Copy the SQL")}
                     }
                     if let Some(shown) = &shown {
                         if !shown.tables.is_empty() {
@@ -158,29 +251,68 @@ fn App() -> Element {
                         }
                     }
                 }
-                section { class: "pane output",
-                    h2 { "Diagram" }
+                section { class: "pane output", aria_label: "Diagram",
                     if let Some(error) = error {
-                        p { class: "error", role: "alert", "{error}" }
-                    }
-                    if let Some(shown) = shown {
-                        div { class: "diagram", dangerous_inner_html: "{shown.svg}" }
-                        div { class: "actions",
-                            button {
-                                onclick: {
-                                    let text = shown.mermaid.clone();
-                                    move |_| {
-                                        copy_to_clipboard(&text);
-                                        copied.set(true);
-                                    }
-                                },
-                                if copied() { "Copied" } else { "Copy Mermaid" }
-                            }
-                            a { class: "button", href: svg_data_url(&shown.svg), download: "diagram.svg", "Download SVG" }
+                        p { class: "error", role: "alert",
+                            Icon { width: 14, height: 14, icon: FaTriangleExclamation }
+                            "{error}"
                         }
-                        pre { class: "mermaid-text", code { "{shown.mermaid}" } }
+                    }
+                    if let Some(shown) = &shown {
+                        div { class: "boxed",
+                            div { class: "diagram", dangerous_inner_html: "{shown.svg}" }
+                            a {
+                                class: "icon-button corner on-white",
+                                href: svg_data_url(&shown.svg),
+                                download: "diagram.svg",
+                                title: "Download the diagram as SVG",
+                                "aria-label": "Download the diagram as SVG",
+                                Icon { width: 14, height: 14, icon: FaDownload }
+                            }
+                        }
+                        div { class: "boxed",
+                            pre {
+                                class: "mermaid-text dxc {theme.classes()}",
+                                "data-language": "mermaid",
+                                code {
+                                    for (piece, tag) in mermaid_segments(&shown.mermaid) {
+                                        if let Some(tag) = tag {
+                                            TokenSpan { text: piece, tag }
+                                        } else {
+                                            span { "{piece}" }
+                                        }
+                                    }
+                                }
+                            }
+                            {copy_button(shown.mermaid.clone(), Copied::Mermaid, copied, "Copy the Mermaid text")}
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// An icon button in a box's top right corner that copies `text`, showing a
+/// tick once `copied` marks `target`.
+fn copy_button(
+    text: String,
+    target: Copied,
+    copied: Signal<Option<Copied>>,
+    label: &'static str,
+) -> Element {
+    let done = copied() == Some(target);
+    rsx! {
+        button {
+            r#type: "button",
+            class: "icon-button corner",
+            title: if done { "Copied" } else { label },
+            "aria-label": label,
+            onclick: move |_| copy_to_clipboard(&text, target, copied),
+            if done {
+                Icon { width: 14, height: 14, icon: FaCheck }
+            } else {
+                Icon { width: 14, height: 14, icon: FaCopy }
             }
         }
     }
