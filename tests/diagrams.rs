@@ -6,7 +6,7 @@ use sql_traits::{
     prelude::{DatabaseLike, ParserDB, TargetName},
 };
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
-use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect};
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -162,6 +162,30 @@ fn unique_keys_mark_columns_that_alone_are_unique() -> Result<(), TestError> {
         format!(
             "{HEADER}  v0[\"users\"] {{\n      int id PK\n      text email UK\n      text code UK\n      text nickname\n      text handle\n      text first_name\n      text last_name\n  }}\n"
         )
+    );
+    Ok(())
+}
+
+#[test]
+fn functional_unique_key_parts_leave_columns_unmarked() -> Result<(), TestError> {
+    let database = ParserDB::parse::<MySqlDialect>(
+        "CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(10), UNIQUE KEY lowered ((lower(name))));",
+    )?;
+    assert_eq!(
+        sql2mermaid::diagram(&database, database.tables(), Settings::default())?.to_string(),
+        format!("{HEADER}  v0[\"users\"] {{\n      int id PK\n      varchar name\n  }}\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn schema_qualified_tables_keep_their_schema() -> Result<(), TestError> {
+    assert_eq!(
+        render(
+            "CREATE SCHEMA billing; CREATE TABLE billing.invoices (id INT PRIMARY KEY);",
+            Settings::default()
+        )?,
+        format!("{HEADER}  v0[\"billing.invoices\"] {{\n      int id PK\n  }}\n")
     );
     Ok(())
 }

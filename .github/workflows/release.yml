@@ -33,6 +33,8 @@ jobs:
     needs: verify-version
     # actionlint does not parse the `$/` form yet (rhysd/actionlint#711).
     uses: ./.github/workflows/rust.yml # zizmor: ignore[self-repository]
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   publish:
     name: Publish to crates.io
