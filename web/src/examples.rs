@@ -18,6 +18,8 @@ pub enum ExampleIcon {
     Sqlite,
     /// MySQL.
     MySql,
+    /// Views reading tables and one another.
+    Views,
 }
 
 /// A named example schema.
@@ -144,6 +146,33 @@ CREATE TABLE `books` (
 ) ENGINE=InnoDB;
 ";
 
+const VIEWS: &str = "-- Views show their output columns and the relations their query reads.
+CREATE TABLE customers (
+    id INT PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL
+);
+
+CREATE TABLE orders (
+    id INT PRIMARY KEY,
+    customer_id INT NOT NULL REFERENCES customers (id),
+    total NUMERIC(10, 2) NOT NULL,
+    placed_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE VIEW customer_totals AS
+    SELECT c.id, c.name, sum(o.total) AS spent, count(*) AS order_count
+    FROM customers c JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name;
+
+CREATE VIEW big_spenders AS
+    SELECT name, spent FROM customer_totals WHERE spent > 1000;
+
+CREATE MATERIALIZED VIEW daily_sales AS
+    SELECT placed_at::date AS day, sum(total) AS revenue
+    FROM orders GROUP BY 1;
+";
+
 /// Every example, in the order the pills show them. The first loads on open.
 pub const EXAMPLES: &[Example] = &[
     Example {
@@ -188,6 +217,13 @@ pub const EXAMPLES: &[Example] = &[
         dialect: Dialect::MySql,
         sql: MYSQL,
     },
+    Example {
+        label: "Views",
+        description: "Views and a materialized view, reading tables and one another.",
+        icon: ExampleIcon::Views,
+        dialect: Dialect::PostgreSql,
+        sql: VIEWS,
+    },
 ];
 
 #[cfg(test)]
@@ -197,35 +233,52 @@ mod tests {
     use sql2mermaid::Settings;
 
     use super::EXAMPLES;
-    use crate::render::{Drawing, Painter, draw};
+    use crate::render::{Drawing, Painter, Views, draw};
 
     /// Draws the example labelled `label` with the default settings.
     fn drawing(label: &str, painter: &Painter) -> Drawing {
         let Some(example) = EXAMPLES.iter().find(|example| example.label == label) else {
             panic!("no example is labelled {label}");
         };
-        match draw(example.sql, example.dialect, Settings::default(), &BTreeSet::new(), painter) {
+        match draw(
+            example.sql,
+            example.dialect,
+            Settings::default(),
+            Views::Drawn,
+            &BTreeSet::new(),
+            painter,
+        ) {
             Ok(drawing) => drawing,
             Err(error) => panic!("the {label} example does not draw: {error}"),
         }
     }
 
     #[test]
-    fn every_example_draws_each_of_its_tables() {
+    fn every_example_draws_each_of_its_relations() {
         let Ok(painter) = Painter::new() else { panic!("the bundled font does not load") };
-        for (label, tables) in [
+        for (label, relations) in [
             ("Blog", &["likes", "posts", "users"][..]),
             ("Shop", &["customers", "order_lines", "orders", "products"]),
             ("Org chart", &["departments", "employees"]),
             ("Schemas", &["auth.sessions", "auth.users", "billing.invoices"]),
             ("SQLite", &["albums", "artists", "tracks"]),
             ("MySQL", &["authors", "books"]),
+            (
+                "Views",
+                &[
+                    "big_spenders (view)",
+                    "customer_totals (view)",
+                    "customers",
+                    "daily_sales (materialized view)",
+                    "orders",
+                ],
+            ),
         ] {
-            let mut drawn = drawing(label, &painter).tables;
+            let mut drawn = drawing(label, &painter).relations;
             drawn.sort();
-            assert_eq!(drawn, tables, "{label}");
+            assert_eq!(drawn, relations, "{label}");
         }
-        assert_eq!(EXAMPLES.len(), 6);
+        assert_eq!(EXAMPLES.len(), 7);
     }
 
     #[test]

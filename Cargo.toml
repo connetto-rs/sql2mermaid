@@ -14,11 +14,9 @@ exclude = ["/web"]
 
 [dependencies]
 sql-traits = { git = "https://github.com/connetto-rs/sql-traits", branch = "main" }
+sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
 mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
 thiserror = "2"
-
-[dev-dependencies]
-sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
 
 [patch.crates-io]
 sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }

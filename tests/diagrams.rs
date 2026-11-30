@@ -3,7 +3,7 @@
 use mermaid_builder::prelude::Direction;
 use sql_traits::{
     errors::LookupError,
-    prelude::{DatabaseLike, ParserDB, TargetName},
+    prelude::{DatabaseLike, ParserDB, Relation, TargetName},
 };
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
 use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect};
@@ -25,7 +25,7 @@ const HEADER: &str = "erDiagram\n  direction LR\n";
 /// Draws every table of `schema` in the order the database lists them.
 fn render(schema: &str, settings: Settings) -> Result<String, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;
-    Ok(sql2mermaid::diagram(&database, database.tables(), settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings)?.to_string())
 }
 
 /// Draws the tables of `schema` named in `selection`, in that order.
@@ -40,6 +40,7 @@ fn render_selected(
         .map(|name| {
             database
                 .table_by_target(TargetName::new(name, false), database.identifier_case())?
+                .map(Relation::Table)
                 .ok_or_else(|| TestError::MissingTable((*name).to_owned()))
         })
         .collect::<Result<Vec<_>, TestError>>()?;
@@ -172,7 +173,8 @@ fn functional_unique_key_parts_leave_columns_unmarked() -> Result<(), TestError>
         "CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(10), UNIQUE KEY lowered ((lower(name))));",
     )?;
     assert_eq!(
-        sql2mermaid::diagram(&database, database.tables(), Settings::default())?.to_string(),
+        sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default())?
+            .to_string(),
         format!("{HEADER}  v0[\"users\"] {{\n      int id PK\n      varchar name\n  }}\n")
     );
     Ok(())

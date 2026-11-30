@@ -16,15 +16,15 @@ use dioxus_code_editor::{CodeEditor, Language};
 use dioxus_free_icons::Icon;
 use dioxus_free_icons::icons::fa_brands_icons::FaGithub;
 use dioxus_free_icons::icons::fa_solid_icons::{
-    FaCartShopping, FaCheck, FaCopy, FaDatabase, FaDownload, FaFeather, FaHeart, FaLayerGroup,
-    FaPenNib, FaSitemap, FaTriangleExclamation,
+    FaCartShopping, FaCheck, FaCopy, FaDatabase, FaDownload, FaEye, FaFeather, FaHeart,
+    FaLayerGroup, FaPenNib, FaSitemap, FaTriangleExclamation,
 };
 use mermaid_builder::prelude::Direction;
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, SettingsBuilder};
 
 use crate::examples::{EXAMPLES, ExampleIcon};
 use crate::highlight::mermaid_segments;
-use crate::render::{Dialect, Drawing, Painter, draw, font_faces};
+use crate::render::{Dialect, Drawing, Painter, Views, draw, font_faces};
 
 const REPO_URL: &str = "https://github.com/connetto-rs/sql2mermaid";
 const SPONSOR_URL: &str = "https://github.com/sponsors/LucaCappelletti94";
@@ -56,6 +56,7 @@ const DIALECTS: &[(Dialect, &str)] = &[
     (Dialect::ALL[2], Dialect::ALL[2].name()),
     (Dialect::ALL[3], Dialect::ALL[3].name()),
 ];
+const VIEWS: &[(Views, &str)] = &[(Views::Drawn, "Drawn"), (Views::Hidden, "Hidden")];
 
 fn main() {
     dioxus::launch(App);
@@ -120,6 +121,7 @@ fn example_icon(icon: ExampleIcon) -> Element {
         ExampleIcon::Schemas => rsx! { Icon { width: 12, height: 12, icon: FaLayerGroup } },
         ExampleIcon::Sqlite => rsx! { Icon { width: 12, height: 12, icon: FaFeather } },
         ExampleIcon::MySql => rsx! { Icon { width: 12, height: 12, icon: FaDatabase } },
+        ExampleIcon::Views => rsx! { Icon { width: 12, height: 12, icon: FaEye } },
     }
 }
 
@@ -134,6 +136,7 @@ fn App() -> Element {
     let outside = use_signal(OutsideReferences::default);
     let labels = use_signal(Labels::default);
     let direction = use_signal(Direction::default);
+    let views = use_signal(Views::default);
     let mut hidden = use_signal(BTreeSet::<String>::new);
     let mut copied = use_signal(|| None::<Copied>);
 
@@ -146,7 +149,7 @@ fn App() -> Element {
             .labels(labels())
             .direction(direction())
             .build();
-        draw(&sql.read(), dialect(), settings, &hidden.read(), painter)
+        draw(&sql.read(), dialect(), settings, views(), &hidden.read(), painter)
             .map_err(|error| error.to_string())
     });
     // A paste that breaks keeps the last picture on screen, with the error above it.
@@ -193,6 +196,8 @@ fn App() -> Element {
                 p { class: "tagline",
                     "Paste "
                     code { "CREATE TABLE" }
+                    " and "
+                    code { "CREATE VIEW" }
                     " statements and get their "
                     a { href: MERMAID_URL, target: "_blank", rel: "noopener", "Mermaid entity diagram" }
                     ", drawn in your browser. Nothing leaves the page."
@@ -203,6 +208,7 @@ fn App() -> Element {
                 {choice("Columns", columns, COLUMNS)}
                 {choice("Column comments", comments, COMMENTS)}
                 {choice("Tables outside the selection", outside, OUTSIDE)}
+                {choice("Views", views, VIEWS)}
                 {choice("Relationship labels", labels, LABELS)}
                 {choice("Direction", direction, DIRECTIONS)}
             }
@@ -243,10 +249,10 @@ fn App() -> Element {
                         {copy_button(sql(), Copied::Sql, copied, "Copy the SQL")}
                     }
                     if let Some(shown) = &shown {
-                        if !shown.tables.is_empty() {
+                        if !shown.relations.is_empty() {
                             fieldset { class: "tables",
-                                legend { "Tables to draw" }
-                                {shown.tables.iter().map(|table| table_toggle(table, hidden))}
+                                legend { "Relations to draw" }
+                                {shown.relations.iter().map(|relation| table_toggle(relation, hidden))}
                             }
                         }
                     }
@@ -352,7 +358,7 @@ fn choice<T: Copy + PartialEq + 'static>(
     }
 }
 
-/// A checkbox that draws or hides the table labelled `table`.
+/// A checkbox that draws or hides the relation labelled `table`.
 fn table_toggle(table: &str, mut hidden: Signal<BTreeSet<String>>) -> Element {
     let drawn = !hidden.read().contains(table);
     rsx! {

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use base64::Engine;
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgEnvironment, SvgRequest};
 use merman_export::{NativeFontContext, NativeFontError, NativeFontLimits, bundled_font_data};
-use sql_traits::prelude::{DatabaseLike, ParserDB, TableLike};
+use sql_traits::prelude::{ParserDB, Relation};
 use sql2mermaid::Settings;
 use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 
@@ -53,6 +53,16 @@ impl Dialect {
     }
 }
 
+/// Whether the page draws the schema's views and materialized views.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Views {
+    /// Views are drawn after the tables.
+    #[default]
+    Drawn,
+    /// Only tables are drawn.
+    Hidden,
+}
+
 /// Why the pasted SQL has no picture.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -76,8 +86,9 @@ pub enum Error {
 /// The diagram of one paste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drawing {
-    /// Every parsed table by its diagram label, in the order sql-traits lists them, drawn or not.
-    pub tables: Vec<String>,
+    /// Every parsed relation the page may draw, by its diagram label: the
+    /// tables in the order sql-traits lists them, then the views when drawn.
+    pub relations: Vec<String>,
     /// The Mermaid text of the diagram.
     pub mermaid: String,
     /// The diagram drawn as SVG, its text set in the font served by [`font_faces`].
@@ -125,8 +136,8 @@ impl Painter {
     }
 }
 
-/// Parses `sql` as `dialect` and draws the tables whose labels `hidden` does
-/// not hold, as `settings` choose.
+/// Parses `sql` as `dialect` and draws the relations `views` lets through
+/// whose labels `hidden` does not hold, as `settings` choose.
 ///
 /// # Errors
 ///
@@ -136,23 +147,20 @@ pub fn draw(
     sql: &str,
     dialect: Dialect,
     settings: Settings,
+    views: Views,
     hidden: &BTreeSet<String>,
     painter: &Painter,
 ) -> Result<Drawing, Error> {
     let database = dialect.parse(sql)?;
-    let tables: Vec<String> = database.tables().map(label).collect();
-    let drawn = database.tables().filter(|table| !hidden.contains(&label(*table)));
+    let shown: Vec<(Relation<'_, ParserDB>, String)> = sql2mermaid::relations(&database)
+        .filter(|relation| views == Views::Drawn || matches!(relation, Relation::Table(_)))
+        .filter_map(|relation| sql2mermaid::label(&relation).map(|label| (relation, label)))
+        .collect();
+    let drawn =
+        shown.iter().filter(|(_, label)| !hidden.contains(label)).map(|(relation, _)| *relation);
     let mermaid = sql2mermaid::diagram(&database, drawn, settings)?.to_string();
     let svg = painter.paint(&mermaid)?;
-    Ok(Drawing { tables, mermaid, svg })
-}
-
-/// Returns the label sql2mermaid titles `table` with.
-fn label<Table: TableLike>(table: &Table) -> String {
-    table.stored_table_schema().map_or_else(
-        || table.stored_table_name().into_owned(),
-        |schema| format!("{schema}.{}", table.stored_table_name()),
-    )
+    Ok(Drawing { relations: shown.into_iter().map(|(_, label)| label).collect(), mermaid, svg })
 }
 
 /// Returns the `@font-face` rules serving the bytes [`Painter`] measures with,
@@ -182,30 +190,29 @@ mod tests {
 
     use sql2mermaid::Settings;
 
-    use super::{Dialect, Error, Painter, draw, font_faces};
+    use super::{Dialect, Drawing, Error, Painter, Views, draw, font_faces};
 
     const BLOG: &str = "CREATE TABLE users (id INT PRIMARY KEY, email TEXT NOT NULL UNIQUE);
         CREATE TABLE posts (id INT PRIMARY KEY, author_id INT NOT NULL REFERENCES users, title TEXT);
         CREATE TABLE likes (post_id INT REFERENCES posts, user_id INT REFERENCES users,
                             PRIMARY KEY (post_id, user_id));";
 
-    fn painter() -> Painter {
-        match Painter::new() {
-            Ok(painter) => painter,
-            Err(error) => panic!("the bundled font does not load: {error}"),
-        }
-    }
+    const VIEWS: &str = "CREATE TABLE users (id INT PRIMARY KEY, email TEXT NOT NULL);
+        CREATE VIEW contacts AS SELECT email FROM users;
+        CREATE MATERIALIZED VIEW user_count AS SELECT count(*) AS n FROM users;";
 
-    fn hidden(labels: &[&str]) -> BTreeSet<String> {
-        labels.iter().map(|label| (*label).to_owned()).collect()
+    /// Draws `sql` with the default settings, `views` and the labels in `hidden` left out.
+    fn drawn(sql: &str, dialect: Dialect, views: Views, hidden: &[&str]) -> Result<Drawing, Error> {
+        let Ok(painter) = Painter::new() else { panic!("the bundled font does not load") };
+        let hidden: BTreeSet<String> = hidden.iter().map(|label| (*label).to_owned()).collect();
+        draw(sql, dialect, Settings::default(), views, &hidden, &painter)
     }
 
     #[test]
     fn every_table_is_drawn_in_the_served_font() {
-        let drawing =
-            draw(BLOG, Dialect::PostgreSql, Settings::default(), &hidden(&[]), &painter());
+        let drawing = drawn(BLOG, Dialect::PostgreSql, Views::Drawn, &[]);
         let Ok(drawing) = drawing else { panic!("{drawing:?}") };
-        assert_eq!(drawing.tables, ["likes", "posts", "users"]);
+        assert_eq!(drawing.relations, ["likes", "posts", "users"]);
         for name in ["users", "posts", "likes", "author_id", "email"] {
             assert!(drawing.mermaid.contains(name), "{name} missing from {}", drawing.mermaid);
             assert!(drawing.svg.contains(name), "{name} missing from the SVG");
@@ -215,54 +222,64 @@ mod tests {
 
     #[test]
     fn a_hidden_table_leaves_the_list_but_not_the_checkboxes() {
-        let drawing =
-            draw(BLOG, Dialect::PostgreSql, Settings::default(), &hidden(&["likes"]), &painter());
+        let drawing = drawn(BLOG, Dialect::PostgreSql, Views::Drawn, &["likes"]);
         let Ok(drawing) = drawing else { panic!("{drawing:?}") };
-        assert_eq!(drawing.tables, ["likes", "posts", "users"]);
+        assert_eq!(drawing.relations, ["likes", "posts", "users"]);
         assert!(!drawing.mermaid.contains("likes"), "{}", drawing.mermaid);
     }
 
     #[test]
     fn a_hidden_referenced_table_is_drawn_without_its_columns() {
-        let drawing =
-            draw(BLOG, Dialect::PostgreSql, Settings::default(), &hidden(&["users"]), &painter());
+        let drawing = drawn(BLOG, Dialect::PostgreSql, Views::Drawn, &["users"]);
         let Ok(drawing) = drawing else { panic!("{drawing:?}") };
         assert!(drawing.mermaid.contains("users"), "{}", drawing.mermaid);
         assert!(!drawing.mermaid.contains("email"), "{}", drawing.mermaid);
     }
 
     #[test]
+    fn views_follow_the_tables_and_are_drawn_dashed() {
+        let drawing = drawn(VIEWS, Dialect::PostgreSql, Views::Drawn, &[]);
+        let Ok(drawing) = drawing else { panic!("{drawing:?}") };
+        assert_eq!(
+            drawing.relations,
+            ["users", "contacts (view)", "user_count (materialized view)"]
+        );
+        assert!(drawing.svg.contains("contacts (view)"), "the view is missing from the SVG");
+        assert!(drawing.svg.contains("stroke-dasharray"), "the view border is not dashed");
+    }
+
+    #[test]
+    fn hidden_views_leave_the_diagram_and_the_checkboxes() {
+        let drawing = drawn(VIEWS, Dialect::PostgreSql, Views::Hidden, &[]);
+        let Ok(drawing) = drawing else { panic!("{drawing:?}") };
+        assert_eq!(drawing.relations, ["users"]);
+        assert!(!drawing.mermaid.contains("view"), "{}", drawing.mermaid);
+    }
+
+    #[test]
     fn the_dialect_decides_what_parses() {
         let sql = "CREATE TABLE `accounts` (id INT PRIMARY KEY);";
-        let painter = painter();
-        let mysql = draw(sql, Dialect::MySql, Settings::default(), &hidden(&[]), &painter);
+        let mysql = drawn(sql, Dialect::MySql, Views::Drawn, &[]);
         let Ok(mysql) = mysql else { panic!("{mysql:?}") };
-        assert_eq!(mysql.tables, ["accounts"]);
-        let postgres = draw(sql, Dialect::PostgreSql, Settings::default(), &hidden(&[]), &painter);
+        assert_eq!(mysql.relations, ["accounts"]);
+        let postgres = drawn(sql, Dialect::PostgreSql, Views::Drawn, &[]);
         assert!(matches!(postgres, Err(Error::Parse(_))), "{postgres:?}");
     }
 
     #[test]
     fn broken_sql_is_a_parse_error() {
-        let drawing = draw(
-            "CREATE TABLE (",
-            Dialect::PostgreSql,
-            Settings::default(),
-            &hidden(&[]),
-            &painter(),
-        );
+        let drawing = drawn("CREATE TABLE (", Dialect::PostgreSql, Views::Drawn, &[]);
         assert!(matches!(drawing, Err(Error::Parse(_))), "{drawing:?}");
     }
 
     #[test]
     fn markup_in_a_table_name_never_reaches_the_svg_as_markup() {
         let sql = r#"CREATE TABLE "<img src=x onerror=alert(1)>" (id INT PRIMARY KEY);"#;
-        match draw(sql, Dialect::PostgreSql, Settings::default(), &hidden(&[]), &painter()) {
+        match drawn(sql, Dialect::PostgreSql, Views::Drawn, &[]) {
             Ok(drawing) => assert!(!drawing.svg.contains("<img"), "{}", drawing.svg),
             Err(error) => assert!(matches!(error, Error::Diagram(_)), "{error:?}"),
         }
     }
-
     #[test]
     fn the_page_serves_every_measured_face() {
         let faces = font_faces();

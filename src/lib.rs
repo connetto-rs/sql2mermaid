@@ -7,15 +7,19 @@ use std::{borrow::Cow, collections::BTreeSet, rc::Rc};
 use mermaid_builder::prelude::{
     ArrowShape, ConfigurationBuilder, DiagramBuilder, ERDiagram, ERDiagramBuilder,
     ERDiagramConfigurationBuilder, EREdgeBuilder, ERNodeBuilder, EdgeBuilder,
-    EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder,
-    entity_relationship_node::ERNode,
+    EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder, StyleClass,
+    StyleClassBuilder, StyleProperty, Unit, entity_relationship_node::ERNode,
 };
 pub use settings::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
 use sql_traits::{
     errors::LookupError,
-    prelude::{ColumnLike, DataTypeLike, DatabaseLike, ForeignKeyLike, TableLike},
+    prelude::{
+        ColumnDefinition, ColumnLike, ColumnScope, DataStatementLike, DataTypeLike, DatabaseLike,
+        ForeignKeyLike, QueryOutput, Relation, TableLike, ViewLike,
+    },
     traits::{IndexLike, TableIndexLike},
 };
+use sqlparser::ast::Expr;
 
 /// A schema lookup or Mermaid construction failure.
 #[derive(Debug, thiserror::Error)]
@@ -29,75 +33,305 @@ pub enum Error {
     /// A relationship cannot be represented by Mermaid.
     #[error(transparent)]
     Edge(#[from] mermaid_builder::EdgeError),
+    /// A view's style class cannot be represented by Mermaid.
+    #[error(transparent)]
+    StyleClass(#[from] mermaid_builder::StyleClassError),
     /// The diagram builder rejected a node, an edge or the configuration.
     #[error(transparent)]
     Diagram(#[from] mermaid_builder::Error),
 }
 
-/// Builds an entity diagram of `tables` in the order given, drawn as
-/// `settings` choose.
+/// Returns every table of `database`, then its views, then its materialized
+/// views: the selection a whole-schema diagram draws.
+pub fn relations<Database: DatabaseLike>(
+    database: &Database,
+) -> impl Iterator<Item = Relation<'_, Database>> {
+    database
+        .tables()
+        .map(Relation::Table)
+        .chain(database.views().map(Relation::View))
+        .chain(database.materialized_views().map(Relation::MaterializedView))
+}
+
+/// Returns the entity label `relation` is drawn with: its name, schema
+/// qualified when it declares a schema, and `(view)` or `(materialized view)`
+/// after a view's. A sequence has none, since it is never drawn.
+#[must_use]
+pub fn label<Database: DatabaseLike>(relation: &Relation<'_, Database>) -> Option<String> {
+    Entity::of(*relation).map(Entity::label)
+}
+
+/// Builds an entity diagram of `relations` in the order given, drawn as
+/// `settings` choose. Sequences in `relations` are left out.
 ///
 /// # Errors
 ///
 /// Returns [`Error`] for failed schema lookups, names Mermaid cannot read, or
-/// a table given twice.
+/// a relation given twice.
 pub fn diagram<'db, Database: DatabaseLike>(
     database: &'db Database,
-    tables: impl IntoIterator<Item = &'db Database::Table>,
+    relations: impl IntoIterator<Item = Relation<'db, Database>>,
     settings: Settings,
 ) -> Result<ERDiagram, Error> {
-    let mut tables: Vec<&Database::Table> = tables.into_iter().collect();
-    let selected = tables.len();
+    let mut entities: Vec<Entity<'db, Database>> =
+        relations.into_iter().filter_map(Entity::of).collect();
+    let selected = entities.len();
     if settings.outside() == OutsideReferences::Stubs {
         for position in 0..selected {
-            for foreign_key in tables[position].foreign_keys(database)? {
-                let referenced = foreign_key.referenced_table(database)?;
-                if !tables.iter().any(|table| core::ptr::eq(*table, referenced)) {
-                    tables.push(referenced);
+            for referenced in entities[position].references(database)? {
+                if !entities.iter().any(|entity| entity.is(referenced)) {
+                    entities.push(referenced);
                 }
             }
         }
     }
     let mut builder = ERDiagramBuilder::default()
         .configuration(ERDiagramConfigurationBuilder::default().direction(settings.direction()))?;
-    let mut nodes = Vec::with_capacity(tables.len());
-    for (position, table) in tables.iter().enumerate() {
-        let mut node = ERNodeBuilder::default().label(table_label(*table))?;
+    let view_class = if entities.iter().any(|entity| matches!(entity, Entity::View(_))) {
+        Some(
+            builder.style_class(
+                StyleClassBuilder::default()
+                    .name("view")?
+                    .property(StyleProperty::StrokeDasharray(5, 5))?,
+            )?,
+        )
+    } else {
+        None
+    };
+    let materialized_class =
+        if entities.iter().any(|entity| matches!(entity, Entity::MaterializedView(_))) {
+            Some(
+                builder.style_class(
+                    StyleClassBuilder::default()
+                        .name("materialized_view")?
+                        .property(StyleProperty::StrokeDasharray(2, 2))?
+                        .property(StyleProperty::StrokeWidth(Unit::Pixel(2)))?,
+                )?,
+            )
+        } else {
+            None
+        };
+    let mut nodes = Vec::with_capacity(entities.len());
+    for (position, entity) in entities.iter().enumerate() {
+        let mut node = ERNodeBuilder::default().label(entity.label())?;
         if position < selected {
-            for attribute in attributes(database, *table, settings)? {
+            for attribute in entity.attributes(database, settings)? {
                 node = node.attribute(attribute);
             }
         }
+        let class: Option<&Rc<StyleClass>> = match entity {
+            Entity::Table(_) => None,
+            Entity::View(_) => view_class.as_ref(),
+            Entity::MaterializedView(_) => materialized_class.as_ref(),
+        };
+        if let Some(class) = class {
+            node = node.style_class(class.clone())?;
+        }
         nodes.push(builder.node(node)?);
     }
-    for (source, table) in tables[..selected].iter().enumerate() {
-        for foreign_key in table.foreign_keys(database)? {
-            let referenced = foreign_key.referenced_table(database)?;
-            let Some(destination) =
-                tables.iter().position(|table| core::ptr::eq(*table, referenced))
-            else {
-                continue;
-            };
-            builder.edge(relationship(
-                database,
-                *table,
-                foreign_key,
-                &nodes[source],
-                &nodes[destination],
-                settings.labels(),
-            )?)?;
+    for (source, entity) in entities[..selected].iter().enumerate() {
+        let node_of = |referenced: Entity<'db, Database>| {
+            entities
+                .iter()
+                .position(|entity| entity.is(referenced))
+                .map(|position| &nodes[position])
+        };
+        if let Entity::Table(table) = entity {
+            for foreign_key in table.foreign_keys(database)? {
+                let Some(destination) =
+                    node_of(Entity::Table(foreign_key.referenced_table(database)?))
+                else {
+                    continue;
+                };
+                builder.edge(relationship(
+                    database,
+                    *table,
+                    foreign_key,
+                    &nodes[source],
+                    destination,
+                    settings.labels(),
+                )?)?;
+            }
+        } else {
+            for referenced in entity.references(database)? {
+                if let Some(destination) = node_of(referenced) {
+                    builder.edge(reads(&nodes[source], destination, settings.labels())?)?;
+                }
+            }
         }
     }
     Ok(builder.into())
 }
 
-/// Returns the entity label of `table`, schema qualified when it declares a
-/// schema.
-fn table_label<Table: TableLike>(table: &Table) -> String {
-    table.stored_table_schema().map_or_else(
-        || table.stored_table_name().into_owned(),
-        |schema| format!("{schema}.{}", table.stored_table_name()),
-    )
+/// A relation the diagram draws as an entity.
+enum Entity<'db, Database: DatabaseLike> {
+    /// A table or a foreign table.
+    Table(&'db Database::Table),
+    /// A plain view.
+    View(&'db Database::View),
+    /// A materialized view.
+    MaterializedView(&'db Database::MaterializedView),
+}
+
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "a derive would require `Database: Clone`, which the references do not need"
+)]
+impl<Database: DatabaseLike> Clone for Entity<'_, Database> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Database: DatabaseLike> Copy for Entity<'_, Database> {}
+
+impl<'db, Database: DatabaseLike> Entity<'db, Database> {
+    /// Returns the entity `relation` is drawn as, or `None` for a sequence.
+    fn of(relation: Relation<'db, Database>) -> Option<Self> {
+        match relation {
+            Relation::Table(table) | Relation::ForeignTable(table) => Some(Self::Table(table)),
+            Relation::View(view) => Some(Self::View(view)),
+            Relation::MaterializedView(view) => Some(Self::MaterializedView(view)),
+            Relation::Sequence(_) => None,
+        }
+    }
+
+    /// Tells whether `other` is this same relation.
+    fn is(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Table(this), Self::Table(that)) => core::ptr::eq(this, that),
+            (Self::View(this), Self::View(that)) => core::ptr::eq(this, that),
+            (Self::MaterializedView(this), Self::MaterializedView(that)) => {
+                core::ptr::eq(this, that)
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns the label the entity is titled with.
+    fn label(self) -> String {
+        match self {
+            Self::Table(table) => {
+                qualified(table.stored_table_schema(), &table.stored_table_name())
+            }
+            Self::View(view) => {
+                format!("{} (view)", qualified(view.stored_view_schema(), &view.stored_view_name()))
+            }
+            Self::MaterializedView(view) => format!(
+                "{} (materialized view)",
+                qualified(view.stored_view_schema(), &view.stored_view_name())
+            ),
+        }
+    }
+
+    /// Returns the relations this entity points at: the tables a table's
+    /// foreign keys reference, or the tables and views a view's query reads,
+    /// each once.
+    fn references(self, database: &'db Database) -> Result<Vec<Self>, LookupError> {
+        let mut references: Vec<Self> = Vec::new();
+        let mut add = |referenced: Self| {
+            if !references.iter().any(|known| known.is(referenced)) {
+                references.push(referenced);
+            }
+        };
+        match self {
+            Self::Table(table) => {
+                for foreign_key in table.foreign_keys(database)? {
+                    add(Self::Table(foreign_key.referenced_table(database)?));
+                }
+            }
+            Self::View(view) => {
+                view.definition()
+                    .referenced_relations(database)?
+                    .into_iter()
+                    .filter_map(Self::of)
+                    .for_each(add);
+            }
+            Self::MaterializedView(view) => {
+                view.definition()
+                    .referenced_relations(database)?
+                    .into_iter()
+                    .filter_map(Self::of)
+                    .for_each(add);
+            }
+        }
+        Ok(references)
+    }
+
+    /// Returns the attributes this entity draws under `settings`.
+    fn attributes(
+        self,
+        database: &Database,
+        settings: Settings,
+    ) -> Result<Vec<EntityRelationshipAttribute>, Error> {
+        match self {
+            Self::Table(table) => attributes(database, table, settings),
+            // A view has no keys, so a keys-only diagram draws none of its columns.
+            Self::View(_) | Self::MaterializedView(_) if settings.columns() == Columns::Keys => {
+                Ok(Vec::new())
+            }
+            Self::View(view) => view_attributes(database, view),
+            Self::MaterializedView(view) => view_attributes(database, view),
+        }
+    }
+}
+
+/// Returns `name`, qualified by `schema` when there is one.
+fn qualified(schema: Option<std::borrow::Cow<'_, str>>, name: &str) -> String {
+    schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"))
+}
+
+/// Returns the attributes of `view`'s output columns, in output order. A
+/// column the query takes from a table has that column's type, one written
+/// as a cast has the cast type, and any other is `computed`.
+fn view_attributes<Database: DatabaseLike, View: ViewLike<DB = Database>>(
+    database: &Database,
+    view: &View,
+) -> Result<Vec<EntityRelationshipAttribute>, Error> {
+    let scope = ColumnScope::from_query(view.definition(), database, database.identifier_case())?;
+    let Some(outputs) = scope.scope_for_query(view.definition()) else {
+        return Ok(Vec::new());
+    };
+    let declared = view.declared_column_names();
+    let mut attributes = Vec::new();
+    for (position, output) in outputs.outputs().enumerate() {
+        let QueryOutput::Column { name, definition, .. } = output else {
+            continue;
+        };
+        let Some(name) =
+            declared.get(position).map(|(name, _)| name.as_str()).or(name.map(|(name, _)| name))
+        else {
+            continue;
+        };
+        let kind = match definition {
+            ColumnDefinition::Base { column, database, .. } => {
+                attribute_type(&column.data_type(database).name(database))
+            }
+            ColumnDefinition::Expression { expression: Expr::Cast { data_type, .. }, .. } => {
+                attribute_type(&data_type.to_string())
+            }
+            _ => "computed".to_owned(),
+        };
+        attributes.push(EntityRelationshipAttribute::new(kind, name.to_owned())?);
+    }
+    Ok(attributes)
+}
+
+/// Returns the edge from the view drawn as `source` to a relation its query
+/// reads, drawn as `destination`. A view's dependency claims no row counts,
+/// so both ends are zero or more and the line is dashed.
+fn reads(
+    source: &Rc<ERNode>,
+    destination: &Rc<ERNode>,
+    labels: Labels,
+) -> Result<EREdgeBuilder, Error> {
+    let edge = EREdgeBuilder::default()
+        .source(source.clone())?
+        .destination(destination.clone())?
+        .left_arrow_shape(ArrowShape::ZeroOrMore)?
+        .right_arrow_shape(ArrowShape::ZeroOrMore)?
+        .line_style(LineStyle::Dashed);
+    Ok(if labels == Labels::Hidden { edge } else { edge.label("reads")? })
 }
 
 /// Returns the attributes `table` draws under `settings`, in declaration

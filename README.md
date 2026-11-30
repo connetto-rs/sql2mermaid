@@ -4,13 +4,13 @@
 [![Codecov](https://codecov.io/gh/connetto-rs/sql2mermaid/branch/main/graph/badge.svg)](https://codecov.io/gh/connetto-rs/sql2mermaid)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/connetto-rs/sql2mermaid/blob/main/LICENSE)
 
-Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables to draw in display order and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the tables drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
+Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables and views to draw in display order, `relations` listing a whole schema's, and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the relations drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
 
-A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key. A column or type name Mermaid cannot write as one word, such as `"order items"`, is drawn with underscores, and a respelled column keeps its exact name at the head of its comment.
+A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key. A view or materialized view is titled with its kind and drawn with a dashed border, its columns typed from the table column they show, the cast they are written with, or else `computed`, and a dotted `reads` edge leads to every table or view its query reads. A column or type name Mermaid cannot write as one word, such as `"order items"`, is drawn with underscores, and a respelled column keeps its exact name at the head of its comment.
 
 ```rust
 use sql2mermaid::Settings;
-use sql_traits::prelude::{DatabaseLike, ParserDB};
+use sql_traits::prelude::ParserDB;
 use sqlparser::dialect::PostgreSqlDialect;
 # #[derive(Debug, thiserror::Error)]
 # enum ExampleError {
@@ -26,7 +26,7 @@ let database = ParserDB::parse::<PostgreSqlDialect>(
      CREATE TABLE likes (post_id INT REFERENCES posts, user_id INT REFERENCES users,
                          PRIMARY KEY (post_id, user_id));",
 )?;
-let diagram = sql2mermaid::diagram(&database, database.tables(), Settings::default())?;
+let diagram = sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default())?;
 assert_eq!(diagram.to_string(), r#"erDiagram
   direction LR
   v0["likes"] {
