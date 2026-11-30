@@ -1,0 +1,23 @@
+[application]
+name = "sql2mermaid"
+default_platform = "web"
+
+[web.app]
+title = "sql2mermaid: SQL to Mermaid entity diagrams"
+
+[web.watcher]
+reload_html = true
+watch_path = ["src", "public"]
+
+# Linked at build time so the browser fetches the stylesheet alongside the wasm
+# and the first paint is already styled.
+[web.resource]
+style = ["/app.css"]
+
+[web.resource.dev]
+
+# binaryen cannot parse the DWARF current rustc emits, so debug info is dropped
+# before the size pass.
+[web.wasm_opt]
+debug = false
+level = "4"

@@ -1,0 +1,65 @@
+[package]
+name = "sql2mermaid-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Browser app that draws the Mermaid entity diagram of pasted SQL, entirely client-side."
+
+# Kept out of the library's build: Dioxus brings hundreds of transitive crates
+# that the library's checks, audit and coverage have no use for. The path
+# dependency below still builds the app against the library in this checkout.
+[workspace]
+
+[dependencies]
+sql2mermaid = { path = ".." }
+sql-traits = { git = "https://github.com/connetto-rs/sql-traits", branch = "main" }
+sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
+mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
+
+# Draws the Mermaid text as SVG in Rust, measuring text with real font files so
+# labels fit the boxes the browser draws them in.
+merman = { version = "0.11", default-features = false, features = [
+    "diagram-er",
+    "svg",
+    "layout-cytoscape",
+    "native-fonts",
+] }
+merman-export = { version = "0.11", default-features = false, features = ["bundled-fonts"] }
+
+dioxus = { version = "0.7", features = ["web"] }
+dioxus-code = { version = "0.1", default-features = false, features = ["lang-sql"] }
+dioxus-code-editor = "0.1"
+
+base64 = "0.22"
+serde_json = "1"
+thiserror = "2"
+
+[lints.rust]
+missing_docs = "forbid"
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# dx 0.7 embeds DWARF in the wasm, which makes binaryen abort during wasm-opt.
+strip = "debuginfo"
+debug = false
+
+# The dioxus-code grammars link a wasm C sysroot whose libc globals rust-lld
+# drops at opt-level 0, failing the dev link with `undefined symbol: stderr`.
+[profile.dev.package.arborium-sysroot]
+opt-level = 1
+
+[profile.dev.package.arborium-tree-sitter]
+opt-level = 1
+
+# Must match the library's patch, so sql-traits and the library share one sqlparser.
+[patch.crates-io]
+sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
