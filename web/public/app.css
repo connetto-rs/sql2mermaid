@@ -45,15 +45,79 @@ main {
 }
 
 header h1 {
-    margin: 0 0 4px;
+    margin: 0;
     font-size: 1.7rem;
     letter-spacing: -0.01em;
+}
+
+.subtitle-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 6px;
 }
 
 header .tagline {
     margin: 0;
     color: var(--s2m-muted);
     font-size: 0.98rem;
+}
+
+/* Top-right action cluster: icon-only links (repo, sponsor heart). */
+.topbar-actions {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.icon-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    color: var(--s2m-ink);
+    opacity: 0.75;
+    transition:
+        opacity 0.15s ease,
+        color 0.15s ease,
+        transform 0.15s ease;
+}
+
+.icon-link:hover,
+.icon-link:focus-visible {
+    opacity: 1;
+}
+
+/* Sponsor heart: reddens on hover and pulses briefly once a diagram is drawn. */
+.heartbtn:hover {
+    color: #e2264d;
+    opacity: 1;
+}
+
+.heart-attention {
+    animation: s2m-heart-pulse 1s ease-in-out 0.6s 3;
+    transform-origin: center;
+}
+
+@keyframes s2m-heart-pulse {
+    0%,
+    100% {
+        color: var(--s2m-ink);
+        transform: scale(1);
+    }
+    50% {
+        color: #e5102d;
+        transform: scale(1.28);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .heart-attention {
+        animation: none;
+    }
 }
 
 a {
@@ -86,8 +150,7 @@ code {
 }
 
 select,
-button,
-.button {
+button {
     font: inherit;
     color: var(--s2m-ink);
     background: var(--s2m-panel);
@@ -98,10 +161,8 @@ button,
 }
 
 button:hover,
-.button:hover,
 select:hover {
     background: var(--s2m-hover);
-    text-decoration: none;
 }
 
 .layout {
@@ -129,9 +190,27 @@ select:hover {
     min-width: 0;
 }
 
-.pane h2 {
-    margin: 0;
-    font-size: 1rem;
+/* Example pills. The loaded example inverts. */
+.pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.85rem;
+    background: transparent;
+}
+
+.pill.active {
+    background: var(--s2m-ink);
+    color: var(--s2m-bg);
+    border-color: var(--s2m-ink);
 }
 
 .tables {
@@ -158,6 +237,9 @@ select:hover {
 }
 
 .error {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
     margin: 0;
     color: var(--s2m-err);
     white-space: pre-wrap;
@@ -178,16 +260,55 @@ select:hover {
     margin: 0 auto;
 }
 
-.actions {
-    display: flex;
-    gap: 8px;
+/* A box carrying an icon button in its top right corner. The editor's lines
+   end in room to scroll their tail out from under the button. */
+.boxed {
+    position: relative;
+    min-width: 0;
+    --dxc-editor-padding: 14px 52px 14px 0;
+}
+
+.icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    color: var(--s2m-ink);
+    background: var(--s2m-bg);
+    border: 1px solid var(--s2m-line);
+    border-radius: 8px;
+    opacity: 0.8;
+}
+
+.icon-button:hover,
+.icon-button:focus-visible {
+    opacity: 1;
+    background: var(--s2m-hover);
+}
+
+.corner {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+}
+
+/* The diagram stays white in dark mode, so its button keeps light colours. */
+.icon-button.on-white {
+    color: #0a0a0a;
+    background: #ffffff;
+    border-color: rgba(10, 10, 10, 0.16);
 }
 
 .mermaid-text {
     margin: 0;
-    padding: 12px;
+    padding: 12px 48px 12px 12px;
     border: 1px solid var(--s2m-line);
     border-radius: 8px;
     overflow: auto;
+    font-family: var(--s2m-mono);
     font-size: 0.85rem;
+    line-height: 1.5;
 }
