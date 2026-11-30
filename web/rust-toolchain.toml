@@ -1,0 +1,6 @@
+# arborium, pulled in by the dioxus-code editor, compiles tree-sitter's C
+# runtime to wasm32 and links on stable but fails on nightly with
+# `undefined symbol: stderr`, so local `dx serve` matches CI on stable.
+[toolchain]
+channel = "stable"
+targets = ["wasm32-unknown-unknown"]
