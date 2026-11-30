@@ -1,14 +1,15 @@
 # sql2mermaid
 
 [![CI](https://github.com/connetto-rs/sql2mermaid/actions/workflows/rust.yml/badge.svg)](https://github.com/connetto-rs/sql2mermaid/actions/workflows/rust.yml)
-[![crates.io](https://img.shields.io/crates/v/sql2mermaid.svg)](https://crates.io/crates/sql2mermaid)
-[![docs.rs](https://docs.rs/sql2mermaid/badge.svg)](https://docs.rs/sql2mermaid)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/connetto-rs/sql2mermaid/blob/main/LICENSE)
 
-Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Select tables in display order to show their primary keys and foreign keys to other selected tables, with schema-derived cardinalities.
+Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables to draw in display order and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the tables drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
+
+A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key.
 
 ```rust
-use sql_traits::prelude::{ParserDB, TargetName};
+use sql2mermaid::Settings;
+use sql_traits::prelude::{DatabaseLike, ParserDB};
 use sqlparser::dialect::PostgreSqlDialect;
 # #[derive(Debug, thiserror::Error)]
 # enum ExampleError {
@@ -19,23 +20,30 @@ use sqlparser::dialect::PostgreSqlDialect;
 # }
 # fn main() -> Result<(), ExampleError> {
 let database = ParserDB::parse::<PostgreSqlDialect>(
-    "CREATE TABLE users (id INT PRIMARY KEY);
-     CREATE TABLE posts (id INT PRIMARY KEY, author_id INT NOT NULL REFERENCES users);",
+    "CREATE TABLE users (id INT PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+     CREATE TABLE posts (id INT PRIMARY KEY, author_id INT NOT NULL REFERENCES users, title TEXT);
+     CREATE TABLE likes (post_id INT REFERENCES posts, user_id INT REFERENCES users,
+                         PRIMARY KEY (post_id, user_id));",
 )?;
-let diagram = sql2mermaid::diagram(
-    &database,
-    &[TargetName::new("users", false), TargetName::new("posts", false)],
-)?;
+let diagram = sql2mermaid::diagram(&database, database.tables(), Settings::default())?;
 assert_eq!(diagram.to_string(), r#"erDiagram
   direction LR
-  v0["users"] {
-      int id PK
+  v0["likes"] {
+      int post_id PK, FK
+      int user_id PK, FK
   }
   v1["posts"] {
       int id PK
       int author_id FK
+      text title
   }
-  v1 }o--|| v0 : "author_id"
+  v2["users"] {
+      int id PK
+      text email UK
+  }
+  v0 }o--|| v1 : "post_id"
+  v0 }o--|| v2 : "user_id"
+  v1 }o..|| v2 : "author_id"
 "#);
 # Ok(())
 # }
@@ -44,12 +52,20 @@ assert_eq!(diagram.to_string(), r#"erDiagram
 ```mermaid
 erDiagram
   direction LR
-  v0["users"] {
-      int id PK
+  v0["likes"] {
+      int post_id PK, FK
+      int user_id PK, FK
   }
   v1["posts"] {
       int id PK
       int author_id FK
+      text title
   }
-  v1 }o--|| v0 : "author_id"
+  v2["users"] {
+      int id PK
+      text email UK
+  }
+  v0 }o--|| v1 : "post_id"
+  v0 }o--|| v2 : "user_id"
+  v1 }o..|| v2 : "author_id"
 ```

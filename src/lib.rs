@@ -1,26 +1,25 @@
 #![doc = include_str!("../README.md")]
 
-use std::collections::BTreeSet;
+mod settings;
+
+use std::{collections::BTreeSet, rc::Rc};
 
 use mermaid_builder::prelude::{
-    ArrowShape, DiagramBuilder, ERDiagram, ERDiagramBuilder, EREdgeBuilder, ERNodeBuilder,
-    EdgeBuilder, EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder,
+    ArrowShape, ConfigurationBuilder, DiagramBuilder, ERDiagram, ERDiagramBuilder,
+    ERDiagramConfigurationBuilder, EREdgeBuilder, ERNodeBuilder, EdgeBuilder,
+    EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder,
+    entity_relationship_node::ERNode,
 };
+pub use settings::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
 use sql_traits::{
     errors::LookupError,
-    prelude::{ColumnLike, DataTypeLike, DatabaseLike, ForeignKeyLike, TableLike, TargetName},
+    prelude::{ColumnLike, DataTypeLike, DatabaseLike, ForeignKeyLike, TableLike},
     traits::{IndexLike, TableIndexLike},
 };
 
 /// A schema lookup or Mermaid construction failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The selected table at this zero-based position does not exist.
-    #[error("selected table at position {position} does not exist")]
-    MissingTable {
-        /// Zero-based position in the selection.
-        position: usize,
-    },
     /// A schema accessor failed.
     #[error(transparent)]
     Lookup(#[from] LookupError),
@@ -30,109 +29,162 @@ pub enum Error {
     /// A relationship cannot be represented by Mermaid.
     #[error(transparent)]
     Edge(#[from] mermaid_builder::EdgeError),
-    /// The diagram builder rejected a node or edge.
+    /// The diagram builder rejected a node, an edge or the configuration.
     #[error(transparent)]
     Diagram(#[from] mermaid_builder::Error),
 }
 
-/// Builds an entity diagram in selection order with primary and selected foreign key columns.
-///
-/// Type names are lowercased with spaces replaced by underscores.
+/// Builds an entity diagram of `tables` in the order given, drawn as
+/// `settings` choose.
 ///
 /// # Errors
 ///
-/// Returns [`Error`] for missing or ambiguous tables, failed schema lookups, or invalid Mermaid names.
-pub fn diagram<Database: DatabaseLike>(
-    database: &Database,
-    selection: &[TargetName<'_>],
+/// Returns [`Error`] for failed schema lookups, names Mermaid cannot read, or
+/// a table given twice.
+pub fn diagram<'db, Database: DatabaseLike>(
+    database: &'db Database,
+    tables: impl IntoIterator<Item = &'db Database::Table>,
+    settings: Settings,
 ) -> Result<ERDiagram, Error> {
-    let tables = selection
-        .iter()
-        .enumerate()
-        .map(|(position, target)| {
-            database
-                .table_by_target(target.clone(), database.identifier_case())?
-                .ok_or(Error::MissingTable { position })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    let mut builder = ERDiagramBuilder::default();
-    let mut nodes = Vec::with_capacity(tables.len());
-    for table in &tables {
-        let primary_columns: BTreeSet<_> = table.primary_key_columns(database)?.collect();
-        let mut foreign_columns = BTreeSet::new();
-        for foreign_key in table.foreign_keys(database)? {
-            if tables.contains(&foreign_key.referenced_table(database)?) {
-                foreign_columns.extend(foreign_key.host_columns(database)?);
+    let mut tables: Vec<&Database::Table> = tables.into_iter().collect();
+    let selected = tables.len();
+    if settings.outside() == OutsideReferences::Stubs {
+        for position in 0..selected {
+            for foreign_key in tables[position].foreign_keys(database)? {
+                let referenced = foreign_key.referenced_table(database)?;
+                if !tables.iter().any(|table| core::ptr::eq(*table, referenced)) {
+                    tables.push(referenced);
+                }
             }
         }
-        let label = table.stored_table_schema().map_or_else(
-            || table.stored_table_name().into_owned(),
-            |schema| format!("{schema}.{}", table.stored_table_name()),
-        );
-        let mut node = ERNodeBuilder::default().label(label)?;
-        for column in table.columns(database)? {
-            let primary = primary_columns.contains(column);
-            let foreign = foreign_columns.contains(column);
-            if !primary && !foreign {
-                continue;
+    }
+    let mut builder = ERDiagramBuilder::default()
+        .configuration(ERDiagramConfigurationBuilder::default().direction(settings.direction()))?;
+    let mut nodes = Vec::with_capacity(tables.len());
+    for (position, table) in tables.iter().enumerate() {
+        let mut node = ERNodeBuilder::default().label(table_label(*table))?;
+        if position < selected {
+            for attribute in attributes(database, *table, settings)? {
+                node = node.attribute(attribute);
             }
-            let type_name =
-                column.data_type(database).name(database).to_lowercase().replace(' ', "_");
-            let mut attribute = EntityRelationshipAttribute::new(
-                type_name,
-                column.stored_column_name().into_owned(),
-            )?;
-            if primary {
-                attribute = attribute.with_key(EntityRelationshipKey::PrimaryKey);
-            }
-            if foreign {
-                attribute = attribute.with_key(EntityRelationshipKey::ForeignKey);
-            }
-            node = node.attribute(attribute);
         }
         nodes.push(builder.node(node)?);
     }
-    for (source, table) in tables.iter().enumerate() {
+    for (source, table) in tables[..selected].iter().enumerate() {
         for foreign_key in table.foreign_keys(database)? {
             let referenced = foreign_key.referenced_table(database)?;
-            let Some(destination) = tables.iter().position(|table| *table == referenced) else {
+            let Some(destination) =
+                tables.iter().position(|table| core::ptr::eq(*table, referenced))
+            else {
                 continue;
             };
-            let columns: Vec<_> = foreign_key.host_columns(database)?.collect();
-            let mut nullable = false;
-            let mut label = String::new();
-            for column in &columns {
-                nullable |= column.is_nullable(database)?;
-                if !label.is_empty() {
-                    label.push_str(", ");
-                }
-                label.push_str(&column.stored_column_name());
-            }
-            let unique = columns_are_unique(database, *table, &columns)?;
-            builder.edge(
-                EREdgeBuilder::default()
-                    .source(nodes[source].clone())?
-                    .destination(nodes[destination].clone())?
-                    .left_arrow_shape(if unique {
-                        ArrowShape::ZeroOrOne
-                    } else {
-                        ArrowShape::ZeroOrMore
-                    })?
-                    .right_arrow_shape(if nullable {
-                        ArrowShape::ZeroOrOne
-                    } else {
-                        ArrowShape::ExactlyOne
-                    })?
-                    .line_style(LineStyle::Solid)
-                    .label(label)?,
-            )?;
+            builder.edge(relationship(
+                database,
+                *table,
+                foreign_key,
+                &nodes[source],
+                &nodes[destination],
+                settings.labels(),
+            )?)?;
         }
     }
     Ok(builder.into())
 }
 
-/// Returns whether the referencing columns contain a complete primary or unique key.
-fn columns_are_unique<Database: DatabaseLike>(
+/// Returns the entity label of `table`, schema qualified when it declares a
+/// schema.
+fn table_label<Table: TableLike>(table: &Table) -> String {
+    table.stored_table_schema().map_or_else(
+        || table.stored_table_name().into_owned(),
+        |schema| format!("{schema}.{}", table.stored_table_name()),
+    )
+}
+
+/// Returns the attributes `table` draws under `settings`, in declaration
+/// order.
+fn attributes<Database: DatabaseLike>(
+    database: &Database,
+    table: &Database::Table,
+    settings: Settings,
+) -> Result<Vec<EntityRelationshipAttribute>, Error> {
+    let table_keys = unique_keys(database, table)?;
+    let primary: BTreeSet<_> = table.primary_key_columns(database)?.collect();
+    let mut foreign = BTreeSet::new();
+    for foreign_key in table.foreign_keys(database)? {
+        foreign.extend(foreign_key.host_columns(database)?);
+    }
+    let unique: BTreeSet<_> = table_keys
+        .iter()
+        .filter_map(|key| match key[..] {
+            [column] if primary.len() != 1 || !primary.contains(column) => Some(column),
+            _ => None,
+        })
+        .collect();
+    let mut attributes = Vec::new();
+    for column in table.columns(database)? {
+        let keys = [
+            (primary.contains(column), EntityRelationshipKey::PrimaryKey),
+            (foreign.contains(column), EntityRelationshipKey::ForeignKey),
+            (unique.contains(column), EntityRelationshipKey::UniqueKey),
+        ];
+        if settings.columns() == Columns::Keys && !keys.iter().any(|(marked, _)| *marked) {
+            continue;
+        }
+        let mut attribute = EntityRelationshipAttribute::new(
+            attribute_type(&column.data_type(database).name(database)),
+            column.stored_column_name().into_owned(),
+        )?;
+        for (marked, key) in keys {
+            if marked {
+                attribute = attribute.with_key(key);
+            }
+        }
+        if let Some(comment) = comment(database, column, settings.comments())? {
+            attribute = attribute.with_comment(comment);
+        }
+        attributes.push(attribute);
+    }
+    Ok(attributes)
+}
+
+/// Returns the column lists of the simple, predicate-free unique keys of
+/// `table`, primary key included.
+fn unique_keys<'db, Database: DatabaseLike>(
+    database: &'db Database,
+    table: &'db Database::Table,
+) -> Result<Vec<Vec<&'db Database::Column>>, LookupError> {
+    let mut keys = Vec::new();
+    for unique in table.unique_indices(database)? {
+        if let Some(key) = simple_key(database, unique)? {
+            keys.push(key);
+        }
+    }
+    for index in table.indices(database)? {
+        if index.is_unique()
+            && index.is_valid(database)?
+            && let Some(key) = simple_key(database, index)?
+        {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
+/// Returns the columns of `index` when it has no predicate and holds no expression.
+fn simple_key<'db, Database: DatabaseLike, Index: TableIndexLike<DB = Database>>(
+    database: &'db Database,
+    index: &'db Index,
+) -> Result<Option<Vec<&'db Database::Column>>, LookupError> {
+    Ok(if index.predicate().is_none() && index.is_simple(database)? {
+        Some(index.columns(database)?.collect())
+    } else {
+        None
+    })
+}
+
+/// Returns whether `columns` hold every column of the primary key or of a
+/// unique key of `table`.
+fn holds_key<Database: DatabaseLike>(
     database: &Database,
     table: &Database::Table,
     columns: &[&Database::Column],
@@ -141,15 +193,96 @@ fn columns_are_unique<Database: DatabaseLike>(
     if primary.peek().is_some() && primary.all(|column| columns.contains(&column)) {
         return Ok(true);
     }
-    for unique in table.unique_indices(database)? {
-        if unique.predicate().is_some() {
-            continue;
-        }
-        let mut unique_columns = unique.columns(database)?.peekable();
-        if unique_columns.peek().is_some() && unique_columns.all(|column| columns.contains(&column))
-        {
-            return Ok(true);
+    Ok(unique_keys(database, table)?
+        .iter()
+        .any(|key| !key.is_empty() && key.iter().all(|column| columns.contains(column))))
+}
+
+/// Returns how a type name reads as one Mermaid attribute word. Unquoted
+/// parts are lowercased, quoted parts keep their case and lose their quotes,
+/// and whitespace becomes an underscore.
+fn attribute_type(name: &str) -> String {
+    let mut spelled = String::with_capacity(name.len());
+    let mut quoted = false;
+    let mut characters = name.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' if quoted && characters.next_if_eq(&'"').is_some() => spelled.push('"'),
+            '"' => quoted = !quoted,
+            character if character.is_whitespace() => spelled.push('_'),
+            character if quoted => spelled.push(character),
+            character => spelled.push(character.to_ascii_lowercase()),
         }
     }
-    Ok(false)
+    spelled
+}
+
+/// Returns the comment `column` carries under `comments`.
+fn comment<Database: DatabaseLike>(
+    database: &Database,
+    column: &Database::Column,
+    comments: Comments,
+) -> Result<Option<String>, LookupError> {
+    let documentation = || column.column_doc(database).map(|doc| doc.map(str::to_owned));
+    let enumeration = || {
+        column.data_type(database).enumeration(database).and_then(|enumeration| {
+            let mut members = String::new();
+            for member in enumeration.into_members() {
+                if !members.is_empty() {
+                    members.push_str(", ");
+                }
+                members.push_str(member.label());
+            }
+            (!members.is_empty()).then_some(members)
+        })
+    };
+    Ok(match comments {
+        Comments::Automatic => documentation()?.or_else(enumeration),
+        Comments::Documentation => documentation()?,
+        Comments::Enumerations => enumeration(),
+        Comments::Hidden => None,
+    })
+}
+
+/// Returns the edge `foreign_key` of `table` draws from `source` to
+/// `destination`.
+fn relationship<Database: DatabaseLike>(
+    database: &Database,
+    table: &Database::Table,
+    foreign_key: &Database::ForeignKey,
+    source: &Rc<ERNode>,
+    destination: &Rc<ERNode>,
+    labels: Labels,
+) -> Result<EREdgeBuilder, Error> {
+    let columns: Vec<_> = foreign_key.host_columns(database)?.collect();
+    let mut nullable = false;
+    for column in &columns {
+        nullable |= column.is_nullable(database)?;
+    }
+    let column_list =
+        || columns.iter().map(|column| column.stored_column_name()).collect::<Vec<_>>().join(", ");
+    let label = match labels {
+        Labels::Automatic => match foreign_key.constraint_doc(database)? {
+            Some(documentation) => documentation.to_owned(),
+            None => foreign_key.foreign_key_name().map_or_else(column_list, str::to_owned),
+        },
+        Labels::Columns => column_list(),
+        Labels::Hidden => String::new(),
+    };
+    let referenced_table = foreign_key.referenced_table(database)?;
+    let primary: Vec<_> = table.primary_key_columns(database)?.collect();
+    let covered: Vec<_> = columns
+        .iter()
+        .zip(foreign_key.referenced_columns(database)?)
+        .filter_map(|(host, referenced)| primary.contains(host).then_some(referenced))
+        .collect();
+    let identifying = !covered.is_empty() && holds_key(database, referenced_table, &covered)?;
+    let unique = holds_key(database, table, &columns)?;
+    let edge = EREdgeBuilder::default()
+        .source(source.clone())?
+        .destination(destination.clone())?
+        .left_arrow_shape(if unique { ArrowShape::ZeroOrOne } else { ArrowShape::ZeroOrMore })?
+        .right_arrow_shape(if nullable { ArrowShape::ZeroOrOne } else { ArrowShape::ExactlyOne })?
+        .line_style(if identifying { LineStyle::Solid } else { LineStyle::Dashed });
+    Ok(if label.is_empty() { edge } else { edge.label(label)? })
 }
