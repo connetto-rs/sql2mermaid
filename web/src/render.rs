@@ -32,8 +32,8 @@ pub enum Dialect {
 }
 
 impl Dialect {
-    /// Every dialect, in the order [`DialectChoice::Automatic`] tries them:
-    /// the stricter grammars first, so backquoted names read as MySQL before
+    /// Every dialect, in the order [`DialectChoice::Automatic`] tries them. The
+    /// stricter grammars come first, so backquoted names read as MySQL before
     /// SQLite's grammar, which also takes them.
     pub const ALL: [Self; 4] = [Self::PostgreSql, Self::MySql, Self::Sqlite, Self::Generic];
 

@@ -43,10 +43,10 @@ impl View {
         self.zoom_at((-pixels * 0.002).exp(), x, y)
     }
 
-    /// Moves the diagram by `(dx, dy)` CSS pixels.
+    /// Moves the diagram `horizontal` CSS pixels right and `vertical` CSS pixels down.
     #[must_use]
-    pub fn pan(self, dx: f64, dy: f64) -> Self {
-        Self { x: self.x + dx, y: self.y + dy, ..self }
+    pub fn pan(self, horizontal: f64, vertical: f64) -> Self {
+        Self { x: self.x + horizontal, y: self.y + vertical, ..self }
     }
 
     /// Returns the CSS transform that draws the diagram at this view.

@@ -70,15 +70,21 @@ impl<'db, Database: DatabaseLike> Modules<'db, Database> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error`] when a module or member name cannot be written in Mermaid.
+    /// Returns [`Error`] when a module name cannot be written in Mermaid.
     pub fn overview(&self, settings: Settings) -> Result<ERDiagram, Error> {
         let mut builder = ERDiagramBuilder::default().configuration(settings.configuration())?;
         let mut nodes = Vec::with_capacity(self.modules.len());
         for module in &self.modules {
             let mut node = ERNodeBuilder::default().label(module.name.clone())?;
             for entity in module.relations.iter().copied().filter_map(Entity::of) {
-                node =
-                    node.attribute(EntityRelationshipAttribute::new(entity.kind(), entity.name())?);
+                let name = entity.name();
+                let attribute =
+                    match EntityRelationshipAttribute::new(entity.kind(), name.as_str()) {
+                        Ok(attribute) => attribute,
+                        Err(_) => EntityRelationshipAttribute::new(entity.kind(), "name")?
+                            .with_comment(name),
+                    };
+                node = node.attribute(attribute);
             }
             nodes.push(builder.node(node)?);
         }

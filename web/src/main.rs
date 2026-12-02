@@ -258,8 +258,8 @@ fn App() -> Element {
         }
     });
 
-    // Reads uploaded files into the editor: picked files in name order, a
-    // folder's SQL in path order without its `down` migrations.
+    // Reads uploaded files into the editor. Picked files join in name order, and
+    // a folder's SQL joins in path order without its `down` migrations.
     let load = move |uploaded: Vec<FileData>, folder: bool| {
         spawn(async move {
             let mut texts = Vec::new();

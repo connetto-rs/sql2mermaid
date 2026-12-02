@@ -39,7 +39,7 @@ body {
     line-height: 1.5;
 }
 
-/* The page is one screen: the header, then the panes filling the rest edge to edge. */
+/* The page is one screen, the header and then the panes filling the rest edge to edge. */
 main.app {
     height: 100vh;
     display: flex;
@@ -79,7 +79,7 @@ header h1 {
     align-items: center;
 }
 
-/* Top left: the logo, then the title. */
+/* The logo, then the title, in the top left. */
 .brand {
     display: flex;
     align-items: center;
@@ -578,7 +578,7 @@ select:hover {
     font-size: 0.8rem;
 }
 
-/* The diagram stays white in dark mode, so its button keeps light colours. */
+/* The zoom buttons keep light colours whatever the page mode or the diagram's ground. */
 .icon-button.on-white {
     color: #0a0a0a;
     background: #ffffff;

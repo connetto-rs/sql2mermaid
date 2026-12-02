@@ -56,6 +56,7 @@ fn overview(schema: &str, settings: Settings) -> Result<String, TestError> {
     Ok(modules.overview(settings)?.to_string())
 }
 
+/// Returns `labels` as owned strings.
 fn owned(labels: &[&str]) -> Vec<String> {
     labels.iter().map(|label| (*label).to_owned()).collect()
 }
@@ -93,6 +94,16 @@ fn the_overview_is_written_in_the_chosen_theme() -> Result<(), TestError> {
     let settings = SettingsBuilder::default().theme(Theme::Forest).build();
     let drawn = overview(TWO_STARS, settings)?;
     assert!(drawn.starts_with("---\nconfig:\n  theme: forest\n---\nerDiagram\n"), "{drawn}");
+    Ok(())
+}
+
+#[test]
+fn the_overview_lists_a_member_whose_name_is_no_mermaid_word() -> Result<(), TestError> {
+    let schema = format!(
+        "{TWO_STARS}\n    CREATE TABLE \"order items\" (id INT PRIMARY KEY, order_id INT REFERENCES orders);"
+    );
+    let drawn = overview(&schema, Settings::default())?;
+    assert!(drawn.contains("\n      table name \"order items\"\n"), "{drawn}");
     Ok(())
 }
 
