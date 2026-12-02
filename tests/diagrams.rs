@@ -346,6 +346,20 @@ fn names_mermaid_cannot_write_are_respelled_and_kept_in_the_comment() -> Result<
 }
 
 #[test]
+fn letters_beyond_ascii_stay_while_their_spaces_are_respelled() -> Result<(), TestError> {
+    assert_eq!(
+        render(
+            "CREATE TABLE città (\"perché\" INT, \"a\u{3000}b\" INT, \"c\u{feff}d\" INT);",
+            Settings::default(),
+        )?,
+        format!(
+            "{HEADER}  v0[\"città\"] {{\n      int perché\n      int a_b \"a\u{3000}b\"\n      int c_d \"c\u{feff}d\"\n  }}\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn empty_selection_is_an_empty_diagram() -> Result<(), TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>("CREATE TABLE ignored (id INT);")?;
     assert_eq!(
