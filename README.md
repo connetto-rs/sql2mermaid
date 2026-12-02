@@ -1,6 +1,7 @@
 # sql2mermaid
 
 [![CI](https://github.com/connetto-rs/sql2mermaid/actions/workflows/rust.yml/badge.svg)](https://github.com/connetto-rs/sql2mermaid/actions/workflows/rust.yml)
+[![Codecov](https://codecov.io/gh/connetto-rs/sql2mermaid/branch/main/graph/badge.svg)](https://codecov.io/gh/connetto-rs/sql2mermaid)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/connetto-rs/sql2mermaid/blob/main/LICENSE)
 
 Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables to draw in display order and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the tables drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
