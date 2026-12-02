@@ -4,12 +4,14 @@
 mod examples;
 mod highlight;
 mod render;
+mod upload;
 mod viewport;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use base64::Engine;
+use dioxus::html::FileData;
 use dioxus::html::geometry::WheelDelta;
 use dioxus::prelude::*;
 use dioxus_code::advanced::{CodeThemeStyles, TokenSpan};
@@ -20,9 +22,9 @@ use dioxus_free_icons::icons::fa_brands_icons::FaGithub;
 use dioxus_free_icons::icons::fa_solid_icons::{
     FaArrowUpRightFromSquare, FaCartShopping, FaCheck, FaChevronDown, FaChevronLeft,
     FaChevronRight, FaChevronUp, FaCircleNodes, FaComment, FaCopy, FaDatabase, FaDiagramProject,
-    FaDownload, FaEye, FaFeather, FaHeart, FaMagnifyingGlassMinus, FaMagnifyingGlassPlus,
-    FaMaximize, FaPalette, FaPenFancy, FaRightLeft, FaSitemap, FaSliders, FaTableCells,
-    FaTableColumns, FaTag, FaTriangleExclamation, FaXmark,
+    FaDownload, FaEye, FaFeather, FaFolderOpen, FaHeart, FaMagnifyingGlassMinus,
+    FaMagnifyingGlassPlus, FaMaximize, FaPalette, FaPenFancy, FaRightLeft, FaSitemap, FaSliders,
+    FaTableCells, FaTableColumns, FaTag, FaTriangleExclamation, FaUpload, FaXmark,
 };
 use mermaid_builder::prelude::{Direction, Look, Theme as DiagramTheme};
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, SettingsBuilder};
@@ -33,6 +35,7 @@ use crate::render::{
     Choices, Dialect, DialectChoice, Drawing, Focus, Layout, LayoutChoice, Painter, Split, Views,
     draw, font_faces,
 };
+use crate::upload::{is_schema_file, joined};
 use crate::viewport::View;
 
 const REPO_URL: &str = "https://github.com/connetto-rs/sql2mermaid";
@@ -102,19 +105,10 @@ fn code_theme() -> CodeTheme {
     CodeTheme::system(Theme::GITHUB_LIGHT, Theme::GITHUB_DARK)
 }
 
-/// The boxes whose text a corner button copies.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Copied {
-    /// The SQL in the editor.
-    Sql,
-    /// The Mermaid text of the diagram.
-    Mermaid,
-}
-
-/// Copies `text` to the clipboard and marks `target` as copied once it is.
+/// Copies `text` to the clipboard and sets `copied` once it is.
 /// `navigator.clipboard` exists only in a secure context, so over plain HTTP
 /// the text goes through a hidden text area and `execCommand("copy")`.
-fn copy_to_clipboard(text: &str, target: Copied, mut copied: Signal<Option<Copied>>) {
+fn copy_to_clipboard(text: &str, mut copied: Signal<bool>) {
     let Ok(literal) = serde_json::to_string(text) else { return };
     spawn(async move {
         let script = format!(
@@ -135,7 +129,7 @@ area.remove();
 return copied;"#
         );
         match document::eval(&script).await {
-            Ok(outcome) if outcome.as_bool() == Some(true) => copied.set(Some(target)),
+            Ok(outcome) if outcome.as_bool() == Some(true) => copied.set(true),
             Ok(_) => dioxus::logger::tracing::warn!("the browser refused to copy"),
             Err(error) => dioxus::logger::tracing::warn!("copying failed: {error}"),
         }
@@ -217,7 +211,7 @@ fn App() -> Element {
     let look = use_signal(|| None::<Look>);
     let mut focus = use_signal(Focus::default);
     let mut hidden = use_signal(BTreeSet::<String>::new);
-    let mut copied = use_signal(|| None::<Copied>);
+    let mut copied = use_signal(|| false);
     let mut settings_open = use_signal(|| false);
     let mut sql_open = use_signal(|| true);
     let mut relations_open = use_signal(|| true);
@@ -260,9 +254,36 @@ fn App() -> Element {
     use_effect(move || {
         if let Ok(drawing) = &*outcome.read() {
             last_good.set(Some(drawing.clone()));
-            copied.set(None);
+            copied.set(false);
         }
     });
+
+    // Reads uploaded files into the editor: picked files in name order, a
+    // folder's SQL in path order without its `down` migrations.
+    let load = move |uploaded: Vec<FileData>, folder: bool| {
+        spawn(async move {
+            let mut texts = Vec::new();
+            for file in uploaded {
+                let path = file.path();
+                if folder && !is_schema_file(&path) {
+                    continue;
+                }
+                let key = if folder { path.to_string_lossy().into_owned() } else { file.name() };
+                match file.read_string().await {
+                    Ok(text) => texts.push((key, text)),
+                    Err(error) => dioxus::logger::tracing::warn!("reading {key} failed: {error}"),
+                }
+            }
+            if texts.is_empty() {
+                return;
+            }
+            sql.set(joined(texts));
+            hidden.write().clear();
+            focus.set(Focus::Overview);
+            view.set(View::default());
+            active_example.set(None);
+        });
+    };
 
     // Zooms around the middle of the diagram frame.
     let zoom_centre = move |factor: f64| {
@@ -374,6 +395,7 @@ fn App() -> Element {
             }
             div { class: if sql_open() { "workspace" } else { "workspace sql-hidden" },
                 section { id: "sql-pane", class: "pane input", aria_label: "SQL schema",
+                    div { class: "pane-bar",
                     div { class: "pills", role: "group", aria_label: "Examples",
                         for (index, example) in EXAMPLES.iter().enumerate() {
                             button {
@@ -394,7 +416,35 @@ fn App() -> Element {
                             }
                         }
                     }
-                    div { class: "boxed editor-box",
+                    div { class: "uploads",
+                        label {
+                            class: "upload",
+                            title: "Upload SQL files, joined in filename order",
+                            Icon { width: 14, height: 14, icon: FaUpload }
+                            input {
+                                class: "file-input",
+                                r#type: "file",
+                                accept: ".sql,.txt,text/plain",
+                                multiple: true,
+                                aria_label: "Upload SQL files, joined in filename order",
+                                onchange: move |event| load(event.files(), false),
+                            }
+                        }
+                        label {
+                            class: "upload",
+                            title: "Upload a folder of migrations, its SQL files joined in path order without down migrations",
+                            Icon { width: 14, height: 14, icon: FaFolderOpen }
+                            input {
+                                class: "file-input",
+                                r#type: "file",
+                                directory: true,
+                                aria_label: "Upload a folder of SQL migrations, joined in path order",
+                                onchange: move |event| load(event.files(), true),
+                            }
+                        }
+                    }
+                    }
+                    div { class: "editor-box",
                         CodeEditor {
                             value: sql(),
                             language: Language::Sql,
@@ -404,11 +454,7 @@ fn App() -> Element {
                             oninput: move |value: String| {
                                 sql.set(value);
                                 active_example.set(None);
-                                copied.set(None);
                             },
-                        }
-                        div { class: "corner",
-                            {copy_button(sql(), Copied::Sql, copied, "Copy the SQL")}
                         }
                     }
                     if let Some(shown) = &shown {
@@ -496,7 +542,7 @@ fn App() -> Element {
                                         Icon { width: 12, height: 12, icon: FaDownload }
                                         "MMD"
                                     }
-                                    {copy_button(shown.mermaid.clone(), Copied::Mermaid, copied, "Copy the Mermaid text")}
+                                    {copy_button(shown.mermaid.clone(), copied, "Copy the Mermaid text")}
                                 }
                             }
                         }
@@ -643,22 +689,16 @@ fn tab_button(title: &'static str, target: Tab, mut tab: Signal<Tab>) -> Element
     }
 }
 
-/// An icon button that copies `text`, showing a tick once `copied` marks
-/// `target`.
-fn copy_button(
-    text: String,
-    target: Copied,
-    copied: Signal<Option<Copied>>,
-    label: &'static str,
-) -> Element {
-    let done = copied() == Some(target);
+/// An icon button that copies `text`, showing a tick once `copied` is set.
+fn copy_button(text: String, copied: Signal<bool>, label: &'static str) -> Element {
+    let done = copied();
     rsx! {
         button {
             r#type: "button",
             class: "icon-button",
             title: if done { "Copied" } else { label },
             "aria-label": label,
-            onclick: move |_| copy_to_clipboard(&text, target, copied),
+            onclick: move |_| copy_to_clipboard(&text, copied),
             if done {
                 Icon { width: 14, height: 14, icon: FaCheck }
             } else {
