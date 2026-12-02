@@ -16,6 +16,7 @@ exclude = ["/web"]
 sql-traits = { git = "https://github.com/connetto-rs/sql-traits", branch = "main" }
 sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
 mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
+geometric-traits = { git = "https://github.com/earth-metabolome-initiative/geometric-traits", branch = "main", default-features = false, features = ["alloc"] }
 thiserror = "2"
 
 [patch.crates-io]

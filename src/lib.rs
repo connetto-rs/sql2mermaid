@@ -1,15 +1,16 @@
 #![doc = include_str!("../README.md")]
 
+mod modules;
 mod settings;
 
 use std::{borrow::Cow, collections::BTreeSet, rc::Rc};
 
 use mermaid_builder::prelude::{
-    ArrowShape, ConfigurationBuilder, DiagramBuilder, ERDiagram, ERDiagramBuilder,
-    ERDiagramConfigurationBuilder, EREdgeBuilder, ERNodeBuilder, EdgeBuilder,
-    EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder, StyleClass,
-    StyleClassBuilder, StyleProperty, Unit, entity_relationship_node::ERNode,
+    ArrowShape, DiagramBuilder, ERDiagram, ERDiagramBuilder, EREdgeBuilder, ERNodeBuilder,
+    EdgeBuilder, EntityRelationshipAttribute, EntityRelationshipKey, LineStyle, NodeBuilder,
+    StyleClass, StyleClassBuilder, StyleProperty, Unit, entity_relationship_node::ERNode,
 };
+pub use modules::{Module, Modules, modules};
 pub use settings::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
 use sql_traits::{
     errors::LookupError,
@@ -39,6 +40,13 @@ pub enum Error {
     /// The diagram builder rejected a node, an edge or the configuration.
     #[error(transparent)]
     Diagram(#[from] mermaid_builder::Error),
+    /// The relation graph handed to Leiden could not be built.
+    #[error(transparent)]
+    Graph(#[from] geometric_traits::errors::builder::edges::EdgesBuilderError<modules::Graph>),
+    /// Leiden refused the configuration, such as a resolution that is not
+    /// finite and strictly positive.
+    #[error(transparent)]
+    Modules(#[from] geometric_traits::prelude::ModularityError),
 }
 
 /// Returns every table of `database`, then its views, then its materialized
@@ -85,8 +93,7 @@ pub fn diagram<'db, Database: DatabaseLike>(
             }
         }
     }
-    let mut builder = ERDiagramBuilder::default()
-        .configuration(ERDiagramConfigurationBuilder::default().direction(settings.direction()))?;
+    let mut builder = ERDiagramBuilder::default().configuration(settings.configuration())?;
     let view_class = if entities.iter().any(|entity| matches!(entity, Entity::View(_))) {
         Some(
             builder.style_class(
@@ -208,19 +215,34 @@ impl<'db, Database: DatabaseLike> Entity<'db, Database> {
         }
     }
 
-    /// Returns the label the entity is titled with.
-    fn label(self) -> String {
+    /// Returns the name of the relation, schema qualified when it declares a schema.
+    fn name(self) -> String {
         match self {
             Self::Table(table) => {
                 qualified(table.stored_table_schema(), &table.stored_table_name())
             }
-            Self::View(view) => {
-                format!("{} (view)", qualified(view.stored_view_schema(), &view.stored_view_name()))
-            }
-            Self::MaterializedView(view) => format!(
-                "{} (materialized view)",
+            Self::View(view) => qualified(view.stored_view_schema(), &view.stored_view_name()),
+            Self::MaterializedView(view) => {
                 qualified(view.stored_view_schema(), &view.stored_view_name())
-            ),
+            }
+        }
+    }
+
+    /// Returns the kind of relation as one Mermaid attribute word.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Table(_) => "table",
+            Self::View(_) => "view",
+            Self::MaterializedView(_) => "materialized_view",
+        }
+    }
+
+    /// Returns the label the entity is titled with.
+    fn label(self) -> String {
+        match self {
+            Self::Table(_) => self.name(),
+            Self::View(_) => format!("{} (view)", self.name()),
+            Self::MaterializedView(_) => format!("{} (materialized view)", self.name()),
         }
     }
 

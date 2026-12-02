@@ -1,6 +1,6 @@
 //! Exact schema diagram contracts.
 
-use mermaid_builder::prelude::Direction;
+use mermaid_builder::prelude::{Direction, Look, Theme};
 use sql_traits::{
     errors::LookupError,
     prelude::{DatabaseLike, ParserDB, Relation, TargetName},
@@ -323,6 +323,20 @@ fn direction_is_written_as_set() -> Result<(), TestError> {
             SettingsBuilder::default().direction(Direction::TopToBottom).build(),
         )?,
         "erDiagram\n  direction TB\n  v0[\"items\"] {\n      int id PK\n  }\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn theme_and_look_are_written_as_front_matter_only_when_set() -> Result<(), TestError> {
+    let schema = "CREATE TABLE items (id INT PRIMARY KEY);";
+    let body = "erDiagram\n  direction LR\n  v0[\"items\"] {\n      int id PK\n  }\n";
+    assert_eq!(render(schema, Settings::default())?, body);
+    let settings = SettingsBuilder::default().theme(Theme::Dark).look(Look::HandDrawn).build();
+    assert_eq!(settings.theme(), Some(Theme::Dark));
+    assert_eq!(
+        render(schema, settings)?,
+        format!("---\nconfig:\n  theme: dark\n  look: handDrawn\n---\n{body}")
     );
     Ok(())
 }
