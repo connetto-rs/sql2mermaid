@@ -1,0 +1,602 @@
+:root {
+    --s2m-bg: #ffffff;
+    --s2m-ink: #0a0a0a;
+    --s2m-muted: rgba(10, 10, 10, 0.55);
+    --s2m-line: rgba(10, 10, 10, 0.16);
+    --s2m-panel: rgba(255, 255, 255, 0.92);
+    --s2m-hover: rgba(10, 10, 10, 0.06);
+    --s2m-accent: #2563eb;
+    --s2m-err: #b91c1c;
+    --s2m-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --s2m-bg: #0a0a0a;
+        --s2m-ink: #f4f4f4;
+        --s2m-muted: rgba(244, 244, 244, 0.6);
+        --s2m-line: rgba(244, 244, 244, 0.2);
+        --s2m-panel: rgba(18, 18, 18, 0.92);
+        --s2m-hover: rgba(244, 244, 244, 0.08);
+        --s2m-accent: #60a5fa;
+        --s2m-err: #f87171;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: var(--s2m-bg);
+    color: var(--s2m-ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+/* The page is one screen, the header and then the panes filling the rest edge to edge. */
+main.app {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+header h1 {
+    margin: 0;
+    font-size: 1.7rem;
+    letter-spacing: -0.01em;
+}
+
+.topbar {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--s2m-line);
+}
+
+.topbar .tagline {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--s2m-muted);
+    font-size: 0.95rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* Top-right action cluster: icon-only links (settings, repo, sponsor heart). */
+.topbar-actions {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+/* The logo, then the title, in the top left. */
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.logo {
+    display: block;
+}
+
+.icon-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--s2m-ink);
+    cursor: pointer;
+    opacity: 0.75;
+    transition:
+        opacity 0.15s ease,
+        color 0.15s ease,
+        transform 0.15s ease;
+}
+
+.icon-link:hover,
+.icon-link:focus-visible {
+    opacity: 1;
+}
+
+/* Sponsor heart: reddens on hover and pulses briefly once a diagram is drawn. */
+.heartbtn:hover {
+    color: #e2264d;
+    opacity: 1;
+}
+
+.heart-attention {
+    animation: s2m-heart-pulse 1s ease-in-out 0.6s 3;
+    transform-origin: center;
+}
+
+@keyframes s2m-heart-pulse {
+    0%,
+    100% {
+        color: var(--s2m-ink);
+        transform: scale(1);
+    }
+    50% {
+        color: #e5102d;
+        transform: scale(1.28);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .heart-attention {
+        animation: none;
+    }
+}
+
+a {
+    color: var(--s2m-accent);
+    text-decoration: none;
+}
+
+a:hover,
+a:focus {
+    text-decoration: underline;
+}
+
+code {
+    font-family: var(--s2m-mono);
+}
+
+/* Settings sidebar, sliding in from the right when the sliders icon is toggled.
+   Hidden while closed, so its pickers leave the tab order. */
+.sidebar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(20rem, 88vw);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 20px;
+    overflow-y: auto;
+    background: var(--s2m-bg);
+    border-left: 1px solid var(--s2m-line);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+        transform 0.22s ease,
+        visibility 0s linear 0.22s;
+}
+
+.sidebar.open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease;
+}
+
+.sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sidebar-head h2 {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.sidebar select {
+    width: 100%;
+}
+
+/* Clicking anywhere outside the open sidebar closes it. */
+.backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .sidebar.open {
+        transition: none;
+    }
+}
+
+.choice {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--s2m-muted);
+    font-size: 0.85rem;
+}
+
+.choice-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+select,
+button {
+    font: inherit;
+    color: var(--s2m-ink);
+    background: var(--s2m-panel);
+    border: 1px solid var(--s2m-line);
+    border-radius: 8px;
+    padding: 5px 10px;
+    cursor: pointer;
+}
+
+button:hover,
+select:hover {
+    background: var(--s2m-hover);
+}
+
+.workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(320px, 2fr) auto minmax(0, 3fr);
+}
+
+/* Hiding the SQL gives the whole width to the diagram. */
+.workspace.sql-hidden {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.workspace.sql-hidden .pane.input {
+    display: none;
+}
+
+/* The bar between the panes hides and shows the SQL. */
+.divider {
+    width: 14px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--s2m-muted);
+    background: transparent;
+    border: 0;
+    border-inline: 1px solid var(--s2m-line);
+    border-radius: 0;
+    cursor: pointer;
+}
+
+.workspace.sql-hidden .divider {
+    border-left: 0;
+}
+
+.divider:hover,
+.divider:focus-visible {
+    color: var(--s2m-ink);
+    background: var(--s2m-hover);
+}
+
+/* Panes run to the window's edges, so only their bars and lists keep padding. */
+.pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.pane > .pane-bar,
+.pane > .tabbar,
+.pane > .error {
+    padding: 8px 12px;
+}
+
+/* The examples fill the bar above the editor, the upload icons end it on the
+   right at the height of the examples. */
+.pane-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.pane-bar > .pills {
+    flex: 1;
+}
+
+.uploads {
+    display: flex;
+    gap: 6px;
+}
+
+.upload {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(1lh + 0.6rem + 2px);
+    padding: 0.3rem 0.55rem;
+    font-size: 0.85rem;
+    color: var(--s2m-ink);
+    border: 1px solid var(--s2m-line);
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.upload:hover {
+    background: var(--s2m-hover);
+}
+
+.upload:has(.file-input:focus-visible) {
+    outline: 2px solid var(--s2m-accent);
+    outline-offset: 2px;
+}
+
+/* Native file inputs stay focusable but invisible, inside the icon labels
+   that open them. */
+.file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* The editor takes every line of height the pane has left. */
+.editor-box {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    --dxc-editor-padding: 14px 14px 14px 0;
+}
+
+/* The editor runs to the pane's edges, so it keeps no focus ring around it. */
+.editor-box > .dxc-editor {
+    position: absolute;
+    inset: 0;
+    --dxc-editor-focus-ring: none;
+}
+
+/* dioxus-code-editor 0.1 draws its caret in the input's transparent text colour. */
+.dxc-editor {
+    --dxc-editor-caret: var(--s2m-ink);
+}
+
+@media (max-width: 960px) {
+    main.app {
+        height: auto;
+        min-height: 100vh;
+    }
+
+    .workspace,
+    .workspace.sql-hidden {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .divider {
+        display: none;
+    }
+
+    .workspace.sql-hidden .pane.input {
+        display: flex;
+    }
+
+    .pane {
+        height: 70vh;
+    }
+
+    .pane.input {
+        border-bottom: 1px solid var(--s2m-line);
+    }
+}
+
+.tabbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tabs {
+    flex: 1;
+    display: flex;
+    gap: 4px;
+}
+
+.tab {
+    padding: 0.3rem 0.9rem;
+    background: transparent;
+    border-color: transparent;
+    border-radius: 8px;
+    font-weight: 600;
+}
+
+.tab[aria-selected="true"] {
+    background: var(--s2m-ink);
+    color: var(--s2m-bg);
+}
+
+.tab-actions {
+    display: flex;
+    gap: 6px;
+}
+
+/* Example pills. The loaded example inverts. */
+.pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.85rem;
+    background: transparent;
+}
+
+.pill.active {
+    background: var(--s2m-ink);
+    color: var(--s2m-bg);
+    border-color: var(--s2m-ink);
+}
+
+/* The bar above the relation checkboxes hides and shows them. */
+.hbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 2px 12px;
+    color: var(--s2m-muted);
+    font-size: 0.8rem;
+    background: transparent;
+    border: 0;
+    border-block: 1px solid var(--s2m-line);
+    border-radius: 0;
+}
+
+.hbar:hover,
+.hbar:focus-visible {
+    color: var(--s2m-ink);
+    background: var(--s2m-hover);
+}
+
+.tables {
+    display: flex;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 6px 14px;
+    max-height: 25%;
+    overflow: auto;
+    margin: 0;
+    border: 0;
+    padding: 8px 12px 10px;
+}
+
+.table-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--s2m-mono);
+}
+
+.error {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    color: var(--s2m-err);
+    white-space: pre-wrap;
+}
+
+/* The page sets the frame's background to the ground of the chosen diagram
+   theme, whatever the page's own mode. Wheel zooms and dragging moves it, so
+   the frame owns every pointer event and the drawing takes none. */
+.diagram-frame {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.diagram-frame.dragging {
+    cursor: grabbing;
+}
+
+.diagram {
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+
+.diagram svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+}
+
+.zoom-controls {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    gap: 6px;
+}
+
+.icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    color: var(--s2m-ink);
+    background: var(--s2m-bg);
+    border: 1px solid var(--s2m-line);
+    border-radius: 8px;
+    opacity: 0.8;
+}
+
+.icon-button:hover,
+.icon-button:focus-visible {
+    opacity: 1;
+    background: var(--s2m-hover);
+}
+
+.icon-button.labelled {
+    width: auto;
+    gap: 0.35rem;
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.choice-note {
+    margin: -0.5rem 0 0;
+    color: var(--s2m-muted);
+    font-size: 0.8rem;
+}
+
+/* The zoom buttons keep light colours whatever the page mode or the diagram's ground. */
+.icon-button.on-white {
+    color: #0a0a0a;
+    background: #ffffff;
+    border-color: rgba(10, 10, 10, 0.16);
+}
+
+.mermaid-box {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+pre.mermaid-text {
+    margin: 0;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    font-family: var(--s2m-mono);
+    font-size: 0.85rem;
+    line-height: 1.5;
+}

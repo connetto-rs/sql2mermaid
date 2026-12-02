@@ -1,9 +1,9 @@
 //! Exact schema diagram contracts.
 
-use mermaid_builder::prelude::Direction;
+use mermaid_builder::prelude::{Direction, Look, Theme};
 use sql_traits::{
     errors::LookupError,
-    prelude::{DatabaseLike, ParserDB, TargetName},
+    prelude::{DatabaseLike, ParserDB, Relation, TargetName},
 };
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, Settings, SettingsBuilder};
 use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect};
@@ -25,7 +25,7 @@ const HEADER: &str = "erDiagram\n  direction LR\n";
 /// Draws every table of `schema` in the order the database lists them.
 fn render(schema: &str, settings: Settings) -> Result<String, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;
-    Ok(sql2mermaid::diagram(&database, database.tables(), settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings)?.to_string())
 }
 
 /// Draws the tables of `schema` named in `selection`, in that order.
@@ -40,6 +40,7 @@ fn render_selected(
         .map(|name| {
             database
                 .table_by_target(TargetName::new(name, false), database.identifier_case())?
+                .map(Relation::Table)
                 .ok_or_else(|| TestError::MissingTable((*name).to_owned()))
         })
         .collect::<Result<Vec<_>, TestError>>()?;
@@ -172,7 +173,8 @@ fn functional_unique_key_parts_leave_columns_unmarked() -> Result<(), TestError>
         "CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(10), UNIQUE KEY lowered ((lower(name))));",
     )?;
     assert_eq!(
-        sql2mermaid::diagram(&database, database.tables(), Settings::default())?.to_string(),
+        sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default())?
+            .to_string(),
         format!("{HEADER}  v0[\"users\"] {{\n      int id PK\n      varchar name\n  }}\n")
     );
     Ok(())
@@ -321,6 +323,21 @@ fn direction_is_written_as_set() -> Result<(), TestError> {
             SettingsBuilder::default().direction(Direction::TopToBottom).build(),
         )?,
         "erDiagram\n  direction TB\n  v0[\"items\"] {\n      int id PK\n  }\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn theme_and_look_are_written_as_front_matter_only_when_set() -> Result<(), TestError> {
+    let schema = "CREATE TABLE items (id INT PRIMARY KEY);";
+    let body = "erDiagram\n  direction LR\n  v0[\"items\"] {\n      int id PK\n  }\n";
+    assert_eq!(render(schema, Settings::default())?, body);
+    let settings = SettingsBuilder::default().theme(Theme::Dark).look(Look::HandDrawn).build();
+    assert_eq!(settings.theme(), Some(Theme::Dark));
+    assert_eq!(settings.look(), Some(Look::HandDrawn));
+    assert_eq!(
+        render(schema, settings)?,
+        format!("---\nconfig:\n  theme: dark\n  look: handDrawn\n---\n{body}")
     );
     Ok(())
 }
