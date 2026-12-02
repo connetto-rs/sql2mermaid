@@ -22,7 +22,9 @@ merman = { version = "0.11", default-features = false, features = [
     "diagram-er",
     "svg",
     "layout-cytoscape",
+    "layout-elk",
     "native-fonts",
+    "png",
 ] }
 merman-export = { version = "0.11", default-features = false, features = ["bundled-fonts"] }
 
