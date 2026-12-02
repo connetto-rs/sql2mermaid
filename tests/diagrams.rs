@@ -334,6 +334,7 @@ fn theme_and_look_are_written_as_front_matter_only_when_set() -> Result<(), Test
     assert_eq!(render(schema, Settings::default())?, body);
     let settings = SettingsBuilder::default().theme(Theme::Dark).look(Look::HandDrawn).build();
     assert_eq!(settings.theme(), Some(Theme::Dark));
+    assert_eq!(settings.look(), Some(Look::HandDrawn));
     assert_eq!(
         render(schema, settings)?,
         format!("---\nconfig:\n  theme: dark\n  look: handDrawn\n---\n{body}")

@@ -130,6 +130,21 @@ fn declared_names_wildcards_and_written_casts_shape_the_outputs() -> Result<(), 
 }
 
 #[test]
+fn outputs_whose_count_or_name_is_not_modeled_are_left_out() -> Result<(), TestError> {
+    assert_eq!(
+        render(
+            "CREATE VIEW series AS SELECT * FROM generate_series(1, 3);
+             CREATE VIEW normalized AS SELECT 'abc' IS NORMALIZED;",
+            Settings::default(),
+        )?,
+        format!(
+            "{HEADER}{VIEW_CLASS}  v0[\"normalized (view)\"]\n  class v0 view\n  v1[\"series (view)\"]\n  class v1 view\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn view_columns_mermaid_cannot_write_are_respelled_and_kept_in_the_comment() -> Result<(), TestError>
 {
     assert_eq!(

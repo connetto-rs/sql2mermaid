@@ -121,7 +121,7 @@ pub fn modules<'db, Database: DatabaseLike>(
     let mut pairs: BTreeMap<(usize, usize), u32> = BTreeMap::new();
     for (source, (_, entity)) in members.iter().enumerate() {
         for referenced in entity.references(database)? {
-            let Some(destination) = members.iter().position(|(_, member)| member.is(referenced))
+            let Some(destination) = members.iter().position(|(_, member)| member.is(&referenced))
             else {
                 continue;
             };

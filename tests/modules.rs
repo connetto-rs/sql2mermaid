@@ -35,6 +35,19 @@ const TWO_STARS_AND_LONERS: &str = "CREATE TABLE users (id INT PRIMARY KEY);
     CREATE TABLE audit_log (id INT PRIMARY KEY, parent_id INT REFERENCES audit_log);
     CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT);";
 
+/// [`TWO_STARS`] with a second link between the stars and a view reading a
+/// materialized view.
+const TWO_STARS_AND_VIEWS: &str = "CREATE TABLE users (id INT PRIMARY KEY);
+    CREATE TABLE sessions (id INT PRIMARY KEY, user_id INT REFERENCES users);
+    CREATE TABLE tokens (id INT PRIMARY KEY, user_id INT REFERENCES users);
+    CREATE TABLE profiles (id INT PRIMARY KEY, user_id INT REFERENCES users);
+    CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users);
+    CREATE TABLE order_lines (id INT PRIMARY KEY, order_id INT REFERENCES orders);
+    CREATE TABLE payments (id INT PRIMARY KEY, order_id INT REFERENCES orders, payer_id INT REFERENCES users);
+    CREATE TABLE shipments (id INT PRIMARY KEY, order_id INT REFERENCES orders);
+    CREATE MATERIALIZED VIEW order_totals AS SELECT order_id FROM order_lines;
+    CREATE VIEW big_orders AS SELECT order_id FROM order_totals;";
+
 /// Returns each module of `schema` as its name and the labels of its relations.
 fn split(schema: &str, resolution: f64) -> Result<Vec<(String, Vec<String>)>, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;
@@ -78,6 +91,28 @@ fn the_overview_lists_each_module_and_counts_the_links_between_them() -> Result<
     assert_eq!(
         overview(TWO_STARS, Settings::default())?,
         "erDiagram\n  direction LR\n  v0[\"orders\"] {\n      table order_lines\n      table orders\n      table payments\n      table shipments\n  }\n  v1[\"users\"] {\n      table profiles\n      table sessions\n      table tokens\n      table users\n  }\n  v0 }o..o{ v1 : \"1 link\"\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_overview_names_each_member_kind_and_sums_parallel_links() -> Result<(), TestError> {
+    assert_eq!(
+        overview(TWO_STARS_AND_VIEWS, Settings::default())?,
+        "erDiagram\n  direction LR\n  v0[\"users\"] {\n      table profiles\n      table sessions\n      table tokens\n      table users\n  }\n  v1[\"order_lines\"] {\n      table order_lines\n      view big_orders\n      materialized_view order_totals\n  }\n  v2[\"orders\"] {\n      table orders\n      table payments\n      table shipments\n  }\n  v0 }o..o{ v2 : \"2 links\"\n  v1 }o..o{ v2 : \"1 link\"\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn links_leaving_the_selection_are_left_out() -> Result<(), TestError> {
+    let database = ParserDB::parse::<PostgreSqlDialect>(TWO_STARS)?;
+    let selection = sql2mermaid::relations(&database)
+        .filter(|relation| sql2mermaid::label(relation).as_deref() != Some("users"));
+    let modules = sql2mermaid::modules(&database, selection, 1.0)?;
+    assert_eq!(
+        modules.overview(Settings::default())?.to_string(),
+        "erDiagram\n  direction LR\n  v0[\"orders\"] {\n      table order_lines\n      table orders\n      table payments\n      table shipments\n  }\n  v1[\"Unlinked\"] {\n      table profiles\n      table sessions\n      table tokens\n  }\n"
     );
     Ok(())
 }
