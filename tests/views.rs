@@ -130,6 +130,22 @@ fn declared_names_wildcards_and_written_casts_shape_the_outputs() -> Result<(), 
 }
 
 #[test]
+fn view_columns_mermaid_cannot_write_are_respelled_and_kept_in_the_comment() -> Result<(), TestError>
+{
+    assert_eq!(
+        render(
+            "CREATE TABLE t (id INT PRIMARY KEY);
+             CREATE VIEW totals AS SELECT id AS \"line total\" FROM t;",
+            Settings::default(),
+        )?,
+        format!(
+            "{HEADER}{VIEW_CLASS}  v0[\"t\"] {{\n      int id PK\n  }}\n  v1[\"totals (view)\"] {{\n      int line_total \"line total\"\n  }}\n  class v1 view\n  v1 }}o..o{{ v0 : \"reads\"\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn sequences_are_neither_drawn_nor_read() -> Result<(), TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(
         "CREATE SEQUENCE ticket; CREATE VIEW next_ticket AS SELECT nextval('ticket') AS n;",

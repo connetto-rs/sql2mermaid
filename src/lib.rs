@@ -334,7 +334,7 @@ fn view_attributes<Database: DatabaseLike, View: ViewLike<DB = Database>>(
             }
             _ => "computed".to_owned(),
         };
-        attributes.push(EntityRelationshipAttribute::new(kind, name.to_owned())?);
+        attributes.push(named_attribute(kind, name, None)?);
     }
     Ok(attributes)
 }
@@ -386,21 +386,15 @@ fn attributes<Database: DatabaseLike>(
         if settings.columns() == Columns::Keys && !keys.iter().any(|(marked, _)| *marked) {
             continue;
         }
-        let name = column.stored_column_name();
-        let word = attribute_word(&name);
-        let respelled = matches!(word, Cow::Owned(_)).then_some(name.as_ref());
-        let mut attribute = EntityRelationshipAttribute::new(
+        let mut attribute = named_attribute(
             attribute_type(&column.data_type(database).name(database)),
-            word.as_ref(),
+            &column.stored_column_name(),
+            comment(database, column, settings.comments())?,
         )?;
         for (marked, key) in keys {
             if marked {
                 attribute = attribute.with_key(key);
             }
-        }
-        let comment = comment(database, column, settings.comments())?;
-        if let Some(comment) = named_comment(respelled, comment) {
-            attribute = attribute.with_comment(comment);
         }
         attributes.push(attribute);
     }
@@ -529,14 +523,25 @@ fn reads_as_key(word: &str) -> bool {
             .is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Returns the comment of an attribute whose name was respelled from
-/// `original`, which leads the comment so the drawing keeps the exact name.
-fn named_comment(original: Option<&str>, comment: Option<String>) -> Option<String> {
-    match (original, comment) {
-        (Some(original), Some(comment)) => Some(format!("{original} · {comment}")),
-        (Some(original), None) => Some(original.to_owned()),
-        (None, comment) => comment,
-    }
+/// Returns the attribute `kind name` carrying `comment`. A name that is no
+/// attribute word is drawn as [`attribute_word`] respells it, and its exact
+/// spelling leads the comment so the drawing keeps it.
+pub(crate) fn named_attribute(
+    kind: impl Into<String>,
+    name: &str,
+    comment: Option<String>,
+) -> Result<EntityRelationshipAttribute, Error> {
+    let word = attribute_word(name);
+    let comment = match (&word, comment) {
+        (Cow::Borrowed(_), comment) => comment,
+        (Cow::Owned(_), Some(comment)) => Some(format!("{name} · {comment}")),
+        (Cow::Owned(_), None) => Some(name.to_owned()),
+    };
+    let attribute = EntityRelationshipAttribute::new(kind, word)?;
+    Ok(match comment {
+        Some(comment) => attribute.with_comment(comment),
+        None => attribute,
+    })
 }
 
 /// Returns the comment `column` carries under `comments`.

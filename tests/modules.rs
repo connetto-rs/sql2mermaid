@@ -103,7 +103,7 @@ fn the_overview_lists_a_member_whose_name_is_no_mermaid_word() -> Result<(), Tes
         "{TWO_STARS}\n    CREATE TABLE \"order items\" (id INT PRIMARY KEY, order_id INT REFERENCES orders);"
     );
     let drawn = overview(&schema, Settings::default())?;
-    assert!(drawn.contains("\n      table name \"order items\"\n"), "{drawn}");
+    assert!(drawn.contains("\n      table order_items \"order items\"\n"), "{drawn}");
     Ok(())
 }
 

@@ -7,11 +7,11 @@ use geometric_traits::prelude::{
 };
 use mermaid_builder::prelude::{
     ArrowShape, DiagramBuilder, ERDiagram, ERDiagramBuilder, EREdgeBuilder, ERNodeBuilder,
-    EdgeBuilder, EntityRelationshipAttribute, LineStyle, NodeBuilder,
+    EdgeBuilder, LineStyle, NodeBuilder,
 };
 use sql_traits::prelude::{DatabaseLike, Relation};
 
-use crate::{Entity, Error, Labels, Settings};
+use crate::{Entity, Error, Labels, Settings, named_attribute};
 
 /// The undirected relation graph Leiden clusters, weighted by link count.
 pub(crate) type Graph = ValuedCSR2D<usize, usize, usize, f64>;
@@ -77,14 +77,7 @@ impl<'db, Database: DatabaseLike> Modules<'db, Database> {
         for module in &self.modules {
             let mut node = ERNodeBuilder::default().label(module.name.clone())?;
             for entity in module.relations.iter().copied().filter_map(Entity::of) {
-                let name = entity.name();
-                let attribute =
-                    match EntityRelationshipAttribute::new(entity.kind(), name.as_str()) {
-                        Ok(attribute) => attribute,
-                        Err(_) => EntityRelationshipAttribute::new(entity.kind(), "name")?
-                            .with_comment(name),
-                    };
-                node = node.attribute(attribute);
+                node = node.attribute(named_attribute(entity.kind(), &entity.name(), None)?);
             }
             nodes.push(builder.node(node)?);
         }
