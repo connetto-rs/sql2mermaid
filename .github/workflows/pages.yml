@@ -1,0 +1,80 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A deploy in flight finishes before the next one starts, so the site is never half replaced.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    name: Build web app and deploy to GitHub Pages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy-1.outputs.page_url || steps.deploy-2.outputs.page_url || steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: web
+      # The CLI version matches the dioxus library in web/Cargo.lock.
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2
+        with:
+          tool: dioxus-cli@0.7.10
+      - name: Build web app
+        working-directory: web
+        run: dx build --release --platform web
+      - name: Stage public artifact
+        run: |
+          OUT="web/target/dx/sql2mermaid-web/release/web/public"
+          if [ ! -d "$OUT" ]; then
+            echo "dx web output not found at $OUT" >&2
+            find web/target -type d -name public -path '*release*' >&2 || true
+            exit 1
+          fi
+          mkdir -p _site
+          cp -r "$OUT"/. _site/
+          # Matches the custom domain under Settings > Pages and refuses takeover by other Pages sites.
+          echo "sql2mermaid.luca.phd" > _site/CNAME
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: _site
+          include-hidden-files: true
+      # The Pages backend intermittently answers deployment_failed, and a fresh deployment after a pause succeeds.
+      - name: Deploy to GitHub Pages
+        id: deploy-1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        continue-on-error: true
+      - name: Wait before retrying (attempt 2)
+        if: steps.deploy-1.outcome == 'failure'
+        run: sleep 30
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deploy-2
+        if: steps.deploy-1.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        continue-on-error: true
+      - name: Wait before retrying (attempt 3)
+        if: steps.deploy-1.outcome == 'failure' && steps.deploy-2.outcome == 'failure'
+        run: sleep 60
+      - name: Deploy to GitHub Pages (retry 3)
+        id: deployment
+        if: steps.deploy-1.outcome == 'failure' && steps.deploy-2.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
