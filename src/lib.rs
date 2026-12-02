@@ -2,7 +2,7 @@
 
 mod settings;
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{borrow::Cow, collections::BTreeSet, rc::Rc};
 
 use mermaid_builder::prelude::{
     ArrowShape, ConfigurationBuilder, DiagramBuilder, ERDiagram, ERDiagramBuilder,
@@ -130,16 +130,20 @@ fn attributes<Database: DatabaseLike>(
         if settings.columns() == Columns::Keys && !keys.iter().any(|(marked, _)| *marked) {
             continue;
         }
+        let name = column.stored_column_name();
+        let word = attribute_word(&name);
+        let respelled = matches!(word, Cow::Owned(_)).then_some(name.as_ref());
         let mut attribute = EntityRelationshipAttribute::new(
             attribute_type(&column.data_type(database).name(database)),
-            column.stored_column_name().into_owned(),
+            word.as_ref(),
         )?;
         for (marked, key) in keys {
             if marked {
                 attribute = attribute.with_key(key);
             }
         }
-        if let Some(comment) = comment(database, column, settings.comments())? {
+        let comment = comment(database, column, settings.comments())?;
+        if let Some(comment) = named_comment(respelled, comment) {
             attribute = attribute.with_comment(comment);
         }
         attributes.push(attribute);
@@ -200,7 +204,7 @@ fn holds_key<Database: DatabaseLike>(
 
 /// Returns how a type name reads as one Mermaid attribute word. Unquoted
 /// parts are lowercased, quoted parts keep their case and lose their quotes,
-/// and whitespace becomes an underscore.
+/// and the result is spelled by [`attribute_word`].
 fn attribute_type(name: &str) -> String {
     let mut spelled = String::with_capacity(name.len());
     let mut quoted = false;
@@ -209,12 +213,74 @@ fn attribute_type(name: &str) -> String {
         match character {
             '"' if quoted && characters.next_if_eq(&'"').is_some() => spelled.push('"'),
             '"' => quoted = !quoted,
-            character if character.is_whitespace() => spelled.push('_'),
             character if quoted => spelled.push(character),
             character => spelled.push(character.to_ascii_lowercase()),
         }
     }
-    spelled
+    attribute_word(&spelled).into_owned()
+}
+
+/// Returns `name` as one Mermaid attribute word, borrowed when it already is
+/// one. Every character a word cannot hold becomes `_`, a name that cannot
+/// open a word gains a leading `_`, and a name the lexer would read as the key
+/// `PK`, `FK` or `UK` gains `_` after those two letters.
+fn attribute_word(name: &str) -> Cow<'_, str> {
+    if name.starts_with(opens_word) && name.chars().all(fits_word) && !reads_as_key(name) {
+        return Cow::Borrowed(name);
+    }
+    let mut spelled: String =
+        name.chars().map(|character| if fits_word(character) { character } else { '_' }).collect();
+    if !spelled.starts_with(opens_word) {
+        spelled.insert(0, '_');
+    }
+    if reads_as_key(&spelled) {
+        spelled.insert(2, '_');
+    }
+    Cow::Owned(spelled)
+}
+
+/// Returns whether the Mermaid lexer reads `character` inside an attribute
+/// word. Characters from `À` on count as letters, whitespace excepted.
+fn fits_word(character: char) -> bool {
+    character.is_ascii_alphanumeric()
+        || matches!(character, '-' | '_' | '[' | ']' | '(' | ')' | '.' | ',' | '*')
+        || is_wide_letter(character)
+}
+
+/// Returns whether the Mermaid lexer reads `character` as the first character
+/// of an attribute word.
+fn opens_word(character: char) -> bool {
+    matches!(character, '*' | '_') || character.is_ascii_alphabetic() || is_wide_letter(character)
+}
+
+/// Returns whether the case-insensitive Mermaid lexer takes `character` for a
+/// letter of its `\u00C0-\uFFFF` range, which `µ` reaches through its upper
+/// case `Μ`.
+fn is_wide_letter(character: char) -> bool {
+    (character >= '\u{c0}' || character == 'µ')
+        && !character.is_whitespace()
+        && character != '\u{feff}'
+}
+
+/// Returns whether the Mermaid lexer reads the start of `word` as the key
+/// `PK`, `FK` or `UK`, which its rule `\b(PK|FK|UK)\b` matches before any word.
+fn reads_as_key(word: &str) -> bool {
+    word.get(..2)
+        .is_some_and(|prefix| ["pk", "fk", "uk"].iter().any(|key| prefix.eq_ignore_ascii_case(key)))
+        && !word[2..]
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// Returns the comment of an attribute whose name was respelled from
+/// `original`, which leads the comment so the drawing keeps the exact name.
+fn named_comment(original: Option<&str>, comment: Option<String>) -> Option<String> {
+    match (original, comment) {
+        (Some(original), Some(comment)) => Some(format!("{original} · {comment}")),
+        (Some(original), None) => Some(original.to_owned()),
+        (None, comment) => comment,
+    }
 }
 
 /// Returns the comment `column` carries under `comments`.

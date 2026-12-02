@@ -326,13 +326,22 @@ fn direction_is_written_as_set() -> Result<(), TestError> {
 }
 
 #[test]
-fn rejected_attribute_names_remain_typed_errors() -> Result<(), TestError> {
-    let database =
-        ParserDB::parse::<PostgreSqlDialect>("CREATE TABLE names (\"bad name\" INT PRIMARY KEY);")?;
-    assert!(matches!(
-        sql2mermaid::diagram(&database, database.tables(), Settings::default()),
-        Err(sql2mermaid::Error::Node(mermaid_builder::NodeError::InvalidAttributeName(name))) if name == "bad name"
-    ));
+fn names_mermaid_cannot_write_are_respelled_and_kept_in_the_comment() -> Result<(), TestError> {
+    let schema = "CREATE TABLE names (\"order items\" INT PRIMARY KEY, line$items INT, \"PK\" INT,
+             \"1st\" INT, \"pk-x\" INT, id \"money$type\");
+         COMMENT ON COLUMN names.\"order items\" IS 'Where receipts are sent';";
+    for (comments, first) in [
+        (Comments::Automatic, " \"order items · Where receipts are sent\""),
+        (Comments::Hidden, " \"order items\""),
+    ] {
+        assert_eq!(
+            render(schema, SettingsBuilder::default().comments(comments).build())?,
+            format!(
+                "{HEADER}  v0[\"names\"] {{\n      int order_items PK{first}\n      int line_items \"line$items\"\n      int PK_ \"PK\"\n      int _1st \"1st\"\n      int pk_-x \"pk-x\"\n      money_type id\n  }}\n"
+            ),
+            "{comments:?}"
+        );
+    }
     Ok(())
 }
 

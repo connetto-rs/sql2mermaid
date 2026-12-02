@@ -6,7 +6,7 @@
 
 Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables to draw in display order and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the tables drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
 
-A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key.
+A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key. A column or type name Mermaid cannot write as one word, such as `"order items"`, is drawn with underscores, and a respelled column keeps its exact name at the head of its comment.
 
 ```rust
 use sql2mermaid::Settings;
