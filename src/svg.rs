@@ -4,8 +4,8 @@
 use base64::Engine;
 use mermaid_builder::prelude::{Diagram, ERDiagram};
 use merman::{
-    MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SemanticParser,
-    SvgEnvironment, SvgRequest,
+    MermaidConfig, OperationControl, RenderRequest, Renderer, SemanticParser, SvgEnvironment,
+    SvgRequest,
 };
 use merman_export::{NativeFontContext, NativeFontError, NativeFontLimits, bundled_font_data};
 
@@ -18,12 +18,9 @@ pub enum Error {
     /// The font the diagram is measured with does not load.
     #[error("the diagram font does not load: {0}")]
     Font(#[from] NativeFontError),
-    /// merman cannot draw the Mermaid text.
+    /// merman cannot draw the Mermaid text, or finds no diagram in it.
     #[error("the diagram cannot be drawn: {0}")]
     Draw(#[from] merman::RenderError),
-    /// merman read the Mermaid text as no diagram at all.
-    #[error("the diagram drew nothing")]
-    Empty,
 }
 
 /// How merman places the boxes of a diagram.
@@ -83,17 +80,14 @@ impl Painter {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Draw`] when merman rejects the text and [`Error::Empty`]
-    /// when it reads no diagram in it.
+    /// Returns [`Error::Draw`] when merman rejects the text.
     pub fn svg(&self, mermaid: &str, layout: Layout) -> Result<String, Error> {
-        match renderer(layout).render(RenderRequest::svg(
+        let svg = renderer(layout).render_svg_data(RenderRequest::svg(
             mermaid,
             OperationControl::new(),
             self.svg_request(),
-        ))? {
-            RenderOutput::Svg(Some(svg)) => Ok(svg.svg().to_owned()),
-            _ => Err(Error::Empty),
-        }
+        ))?;
+        Ok(svg.ok_or(merman::RenderError::NoDiagram)?)
     }
 
     /// Draws `mermaid`, laid out as `layout`, as a PNG at twice its SVG size on
@@ -102,7 +96,7 @@ impl Painter {
     /// # Errors
     ///
     /// Returns [`Error::Draw`] when merman rejects the text or cannot rasterize
-    /// it and [`Error::Empty`] when it reads no diagram in it.
+    /// it.
     #[cfg(feature = "png")]
     pub fn png(&self, mermaid: &str, layout: Layout, matte: &str) -> Result<Vec<u8>, Error> {
         let request = merman::PngRequest {
@@ -116,8 +110,8 @@ impl Painter {
             OperationControl::new(),
             request,
         ))? {
-            RenderOutput::Png(Some(png)) => Ok(png.into_bytes()),
-            _ => Err(Error::Empty),
+            merman::RenderOutput::Png(Some(png)) => Ok(png.into_bytes()),
+            _ => Err(merman::RenderError::NoDiagram.into()),
         }
     }
 

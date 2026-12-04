@@ -94,9 +94,17 @@ fn every_layout_draws_every_table() -> Result<(), TestError> {
 }
 
 #[test]
-fn text_without_a_diagram_is_refused() -> Result<(), TestError> {
+fn broken_or_empty_text_is_refused() -> Result<(), TestError> {
     let painter = Painter::new()?;
-    assert!(painter.svg("erDiagram\n  a ||--o{", Layout::Layered).is_err());
+    for text in ["erDiagram\n  a ||--o{", ""] {
+        let refused = painter.svg(text, Layout::Layered);
+        assert!(matches!(refused, Err(sql2mermaid::svg::Error::Draw(_))), "{refused:?}");
+        #[cfg(feature = "png")]
+        {
+            let refused = painter.png(text, Layout::Layered, "white");
+            assert!(matches!(refused, Err(sql2mermaid::svg::Error::Draw(_))), "{refused:?}");
+        }
+    }
     Ok(())
 }
 
