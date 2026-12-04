@@ -273,7 +273,7 @@ pub fn draw(
     };
     let layout = choices.layout.resolve(&diagram);
     let mermaid = diagram.to_string();
-    let svg = painter.svg(&mermaid, layout)?;
+    let svg = painter.svg(&mermaid, layout, "diagram")?;
     Ok(Drawing {
         dialect,
         relations: shown.into_iter().map(|(_, label)| label).collect(),

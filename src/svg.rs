@@ -76,16 +76,19 @@ impl Painter {
     }
 
     /// Draws `mermaid` as SVG, laid out as `layout` unless its front matter
-    /// picks another layout.
+    /// picks another layout, its element ids and style rules scoped to `id`,
+    /// which tells it apart from the other drawings of a page.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Draw`] when merman rejects the text.
-    pub fn svg(&self, mermaid: &str, layout: Layout) -> Result<String, Error> {
+    pub fn svg(&self, mermaid: &str, layout: Layout, id: &str) -> Result<String, Error> {
+        let mut request = self.svg_request();
+        request.options.diagram_id = Some(id.to_owned());
         let svg = renderer(layout).render_svg_data(RenderRequest::svg(
             mermaid,
             OperationControl::new(),
-            self.svg_request(),
+            request,
         ))?;
         Ok(svg.ok_or(merman::RenderError::NoDiagram)?)
     }
