@@ -49,7 +49,7 @@ fn extent(svg: &str) -> (f64, f64) {
 
 #[test]
 fn every_table_is_drawn_in_the_served_font() -> Result<(), TestError> {
-    let svg = Painter::new()?.svg(&diagram(BLOG, &[])?.to_string(), Layout::Layered)?;
+    let svg = Painter::new()?.svg(&diagram(BLOG, &[])?.to_string(), Layout::Layered, "blog")?;
     for name in ["users", "posts", "likes", "author_id", "email"] {
         assert!(svg.contains(name), "{name} missing from the SVG");
     }
@@ -64,7 +64,7 @@ fn a_tint_fills_and_strokes_its_relations() -> Result<(), TestError> {
         .property(StyleProperty::Fill(Color::from((220, 252, 231))))?
         .property(StyleProperty::Stroke(Color::from((22, 163, 74))))?;
     let mermaid = diagram(BLOG, &[Tint::new(class, ["likes"])])?.to_string();
-    let svg = Painter::new()?.svg(&mermaid, Layout::Layered)?.to_lowercase();
+    let svg = Painter::new()?.svg(&mermaid, Layout::Layered, "blog")?.to_lowercase();
     assert!(svg.contains("#dcfce7"), "no fill in {svg}");
     assert!(svg.contains("#16a34a"), "no stroke in {svg}");
     Ok(())
@@ -77,7 +77,8 @@ fn a_diagram_without_links_fits_a_grid_and_one_with_links_is_layered() -> Result
     });
     let unlinked = diagram(&loners, &[])?;
     assert_eq!(Layout::fitting(&unlinked), Layout::Grid);
-    let (width, height) = extent(&Painter::new()?.svg(&unlinked.to_string(), Layout::Grid)?);
+    let (width, height) =
+        extent(&Painter::new()?.svg(&unlinked.to_string(), Layout::Grid, "loners")?);
     assert!(height < 3.0 * width, "{width} wide and {height} tall");
     assert_eq!(Layout::fitting(&diagram(BLOG, &[])?), Layout::Layered);
     Ok(())
@@ -88,7 +89,22 @@ fn every_layout_draws_every_table() -> Result<(), TestError> {
     let painter = Painter::new()?;
     let mermaid = diagram(BLOG, &[])?.to_string();
     for layout in [Layout::Grid, Layout::Tree, Layout::Layered] {
-        assert!(painter.svg(&mermaid, layout)?.contains("likes"), "{layout:?}");
+        assert!(painter.svg(&mermaid, layout, "blog")?.contains("likes"), "{layout:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn drawings_with_distinct_ids_share_no_id_on_one_page() -> Result<(), TestError> {
+    let painter = Painter::new()?;
+    let mermaid = diagram(BLOG, &[])?.to_string();
+    let alpha = painter.svg(&mermaid, Layout::Layered, "alpha")?;
+    let omega = painter.svg(&mermaid, Layout::Layered, "omega")?;
+    for (svg, own, other) in [(&alpha, "alpha", "omega"), (&omega, "omega", "alpha")] {
+        assert!(svg.starts_with(&format!("<svg id=\"{own}\"")), "{svg}");
+        assert!(svg.contains(&format!("url(#{own}")), "no marker of {own} in {svg}");
+        assert!(!svg.contains(other), "{other} in {svg}");
+        assert!(!svg.contains("merman"), "merman in {svg}");
     }
     Ok(())
 }
@@ -97,7 +113,7 @@ fn every_layout_draws_every_table() -> Result<(), TestError> {
 fn broken_or_empty_text_is_refused() -> Result<(), TestError> {
     let painter = Painter::new()?;
     for text in ["erDiagram\n  a ||--o{", ""] {
-        let refused = painter.svg(text, Layout::Layered);
+        let refused = painter.svg(text, Layout::Layered, "broken");
         assert!(matches!(refused, Err(sql2mermaid::svg::Error::Draw(_))), "{refused:?}");
         #[cfg(feature = "png")]
         {
