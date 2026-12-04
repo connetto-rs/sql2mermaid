@@ -6,7 +6,7 @@
 
 Generate Mermaid entity diagrams from `sql-traits` schemas with `mermaid-builder`. Pass the tables and views to draw in display order, `relations` listing a whole schema's, and a `Settings` made through `SettingsBuilder`, which chooses the columns, the comments, the relations drawn for references leaving the selection, the edge labels and the direction, each defaulting to what a whole-schema diagram needs, and optionally a Mermaid theme and look, written as front matter. Column comments come from `COMMENT ON COLUMN` or enum members, and edge labels from `COMMENT ON CONSTRAINT`, a declared constraint name or the referencing columns.
 
-A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key. A view or materialized view is titled with its kind and drawn with a dashed border, its columns typed from the table column they show, the cast they are written with, or else `computed`, and a dotted `reads` edge leads to every table or view its query reads. A column or type name Mermaid cannot write as one word, such as `"order items"`, is drawn with underscores, and a respelled column keeps its exact name at the head of its comment.
+A relationship is drawn solid, as identifying, when the referencing primary key holds the full primary or unique key of the referenced table, and dashed otherwise. `UK` marks a column that alone forms a unique key. A view or materialized view is titled with its kind and drawn with a dashed border, its columns typed from the table column they show, the cast they are written with, or else `computed`, and a dotted `reads` edge leads to every table or view its query reads. A column or type name Mermaid cannot write as one word, such as `"order items"`, is drawn with underscores, and a respelled column keeps its exact name at the head of its comment. A `Tint` puts a caller's style class on the relations whose labels it names. The `svg` feature draws a diagram as SVG through `merman`, measuring its text with a bundled font whose faces `svg::font_faces` serves to the page, and the `png` feature rasterizes it.
 
 ```rust
 use sql2mermaid::Settings;
@@ -26,7 +26,7 @@ let database = ParserDB::parse::<PostgreSqlDialect>(
      CREATE TABLE likes (post_id INT REFERENCES posts, user_id INT REFERENCES users,
                          PRIMARY KEY (post_id, user_id));",
 )?;
-let diagram = sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default())?;
+let diagram = sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default(), &[])?;
 assert_eq!(diagram.to_string(), r#"erDiagram
   direction LR
   v0["likes"] {

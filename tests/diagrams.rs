@@ -25,7 +25,8 @@ const HEADER: &str = "erDiagram\n  direction LR\n";
 /// Draws every table of `schema` in the order the database lists them.
 fn render(schema: &str, settings: Settings) -> Result<String, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;
-    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings, &[])?
+        .to_string())
 }
 
 /// Draws the tables of `schema` named in `selection`, in that order.
@@ -44,7 +45,7 @@ fn render_selected(
                 .ok_or_else(|| TestError::MissingTable((*name).to_owned()))
         })
         .collect::<Result<Vec<_>, TestError>>()?;
-    Ok(sql2mermaid::diagram(&database, tables, settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, tables, settings, &[])?.to_string())
 }
 
 #[test]
@@ -173,8 +174,13 @@ fn functional_unique_key_parts_leave_columns_unmarked() -> Result<(), TestError>
         "CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(10), UNIQUE KEY lowered ((lower(name))));",
     )?;
     assert_eq!(
-        sql2mermaid::diagram(&database, sql2mermaid::relations(&database), Settings::default())?
-            .to_string(),
+        sql2mermaid::diagram(
+            &database,
+            sql2mermaid::relations(&database),
+            Settings::default(),
+            &[]
+        )?
+        .to_string(),
         format!("{HEADER}  v0[\"users\"] {{\n      int id PK\n      varchar name\n  }}\n")
     );
     Ok(())
@@ -380,7 +386,7 @@ fn letters_beyond_ascii_stay_while_their_spaces_are_respelled() -> Result<(), Te
 fn empty_selection_is_an_empty_diagram() -> Result<(), TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>("CREATE TABLE ignored (id INT);")?;
     assert_eq!(
-        sql2mermaid::diagram(&database, std::iter::empty(), Settings::default())?.to_string(),
+        sql2mermaid::diagram(&database, std::iter::empty(), Settings::default(), &[])?.to_string(),
         HEADER
     );
     Ok(())

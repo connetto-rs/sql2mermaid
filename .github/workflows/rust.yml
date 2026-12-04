@@ -22,12 +22,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: stable
+          targets: wasm32-unknown-unknown
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo doc --no-deps
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --all-features
+      - run: cargo check --all-features --target wasm32-unknown-unknown
+      - run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
   web:
@@ -73,8 +76,8 @@ jobs:
       - name: Generate coverage
         run: |
           mkdir -p target/coverage
-          cargo llvm-cov --workspace --all-targets --no-report
-          cargo llvm-cov --workspace --doc --no-clean --lcov --output-path target/coverage/coverage.lcov
+          cargo llvm-cov --workspace --all-features --all-targets --no-report
+          cargo llvm-cov --workspace --all-features --doc --no-clean --lcov --output-path target/coverage/coverage.lcov
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

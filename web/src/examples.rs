@@ -414,8 +414,10 @@ pub const EXAMPLES: &[Example] = &[
 mod tests {
     use std::collections::BTreeSet;
 
+    use sql2mermaid::svg::Painter;
+
     use super::EXAMPLES;
-    use crate::render::{Choices, Dialect, Drawing, Painter, draw};
+    use crate::render::{Choices, Dialect, Drawing, draw};
 
     /// Draws the example labelled `label` with the default settings.
     fn drawing(label: &str, painter: &Painter) -> Drawing {

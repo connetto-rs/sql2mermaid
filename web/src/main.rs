@@ -27,13 +27,13 @@ use dioxus_free_icons::icons::fa_solid_icons::{
     FaTableCells, FaTableColumns, FaTag, FaTriangleExclamation, FaUpload, FaXmark,
 };
 use mermaid_builder::prelude::{Direction, Look, Theme as DiagramTheme};
+use sql2mermaid::svg::{Layout, Painter, font_faces};
 use sql2mermaid::{Columns, Comments, Labels, OutsideReferences, SettingsBuilder};
 
 use crate::examples::{EXAMPLES, ExampleIcon};
 use crate::highlight::mermaid_segments;
 use crate::render::{
-    Choices, Dialect, DialectChoice, Drawing, Focus, Layout, LayoutChoice, Painter, Split, Views,
-    draw, font_faces,
+    Choices, Dialect, DialectChoice, Drawing, Focus, LayoutChoice, Split, Views, draw,
 };
 use crate::upload::{is_schema_file, joined};
 use crate::viewport::View;
