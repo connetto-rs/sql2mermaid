@@ -11,22 +11,10 @@ description = "Browser app that draws the Mermaid entity diagram of pasted SQL, 
 [workspace]
 
 [dependencies]
-sql2mermaid = { path = ".." }
+sql2mermaid = { path = "..", features = ["png"] }
 sql-traits = { git = "https://github.com/connetto-rs/sql-traits", branch = "main" }
 sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }
 mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
-
-# Draws the Mermaid text as SVG in Rust, measuring text with real font files so
-# labels fit the boxes the browser draws them in.
-merman = { version = "0.11", default-features = false, features = [
-    "diagram-er",
-    "svg",
-    "layout-cytoscape",
-    "layout-elk",
-    "native-fonts",
-    "png",
-] }
-merman-export = { version = "0.11", default-features = false, features = ["bundled-fonts"] }
 
 dioxus = { version = "0.7", features = ["web"] }
 dioxus-code = { version = "0.1", default-features = false, features = ["lang-sql"] }

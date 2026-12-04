@@ -18,6 +18,25 @@ sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch 
 mermaid-builder = { git = "https://github.com/connetto-rs/mermaid-builder", branch = "main", default-features = false }
 geometric-traits = { git = "https://github.com/earth-metabolome-initiative/geometric-traits", branch = "main", default-features = false, features = ["alloc"] }
 thiserror = "2"
+merman = { version = "0.11", default-features = false, optional = true, features = [
+    "diagram-er",
+    "svg",
+    "layout-cytoscape",
+    "layout-elk",
+    "native-fonts",
+] }
+merman-export = { version = "0.11", default-features = false, optional = true, features = ["bundled-fonts"] }
+base64 = { version = "0.22", optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+# Draws diagrams as SVG with merman, measuring their text with a bundled font.
+svg = ["dep:merman", "dep:merman-export", "dep:base64", "dep:serde_json"]
+# Rasterizes the SVG drawings as PNG as well.
+png = ["svg", "merman/png"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [patch.crates-io]
 sqlparser = { git = "https://github.com/apache/datafusion-sqlparser-rs", branch = "main" }

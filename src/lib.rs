@@ -2,6 +2,9 @@
 
 mod modules;
 mod settings;
+#[cfg(feature = "svg")]
+pub mod svg;
+mod tint;
 
 use std::{borrow::Cow, collections::BTreeSet, rc::Rc};
 
@@ -21,6 +24,7 @@ use sql_traits::{
     traits::{IndexLike, TableIndexLike},
 };
 use sqlparser::ast::Expr;
+pub use tint::Tint;
 
 /// A schema lookup or Mermaid construction failure.
 #[derive(Debug, thiserror::Error)]
@@ -34,7 +38,7 @@ pub enum Error {
     /// A relationship cannot be represented by Mermaid.
     #[error(transparent)]
     Edge(#[from] mermaid_builder::EdgeError),
-    /// A view's style class cannot be represented by Mermaid.
+    /// A view's or a tint's style class cannot be represented by Mermaid.
     #[error(transparent)]
     StyleClass(#[from] mermaid_builder::StyleClassError),
     /// The diagram builder rejected a node, an edge or the configuration.
@@ -70,16 +74,19 @@ pub fn label<Database: DatabaseLike>(relation: &Relation<'_, Database>) -> Optio
 }
 
 /// Builds an entity diagram of `relations` in the order given, drawn as
-/// `settings` choose. Sequences in `relations` are left out.
+/// `settings` choose, each entity carrying the class of every one of `tints`
+/// that names its label. Sequences in `relations` are left out.
 ///
 /// # Errors
 ///
-/// Returns [`Error`] for failed schema lookups, names Mermaid cannot read, or
-/// a relation given twice.
+/// Returns [`Error`] for failed schema lookups, names Mermaid cannot read, a
+/// relation given twice, or a tint class Mermaid cannot write or whose name
+/// another class already holds.
 pub fn diagram<'db, Database: DatabaseLike>(
     database: &'db Database,
     relations: impl IntoIterator<Item = Relation<'db, Database>>,
     settings: Settings,
+    tints: &[Tint],
 ) -> Result<ERDiagram, Error> {
     let mut entities: Vec<Entity<'db, Database>> =
         relations.into_iter().filter_map(Entity::of).collect();
@@ -112,9 +119,11 @@ pub fn diagram<'db, Database: DatabaseLike>(
         } else {
             None
         };
+    let mut tint_classes: Vec<Option<Rc<StyleClass>>> = vec![None; tints.len()];
     let mut nodes = Vec::with_capacity(entities.len());
     for (position, entity) in entities.iter().enumerate() {
-        let mut node = ERNodeBuilder::default().label(entity.label())?;
+        let label = entity.label();
+        let mut node = ERNodeBuilder::default().label(label.as_str())?;
         if position < selected {
             for attribute in entity.attributes(database, settings)? {
                 node = node.attribute(attribute);
@@ -127,6 +136,15 @@ pub fn diagram<'db, Database: DatabaseLike>(
         };
         if let Some(class) = class {
             node = node.style_class(class.clone())?;
+        }
+        for (tint, class) in tints.iter().zip(&mut tint_classes) {
+            if tint.tints(&label) {
+                let class = match class {
+                    Some(class) => class.clone(),
+                    None => class.insert(builder.style_class(tint.class().clone())?).clone(),
+                };
+                node = node.style_class(class)?;
+            }
         }
         nodes.push(builder.node(node)?);
     }

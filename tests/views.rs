@@ -35,7 +35,8 @@ const BLOG: &str = "CREATE TABLE users (id INT PRIMARY KEY, email TEXT NOT NULL)
 /// Draws every relation of `schema`: tables, then views, then materialized views.
 fn render(schema: &str, settings: Settings) -> Result<String, TestError> {
     let database = ParserDB::parse::<PostgreSqlDialect>(schema)?;
-    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, sql2mermaid::relations(&database), settings, &[])?
+        .to_string())
 }
 
 /// Draws the views of `schema` named in `selection`, in that order.
@@ -50,7 +51,7 @@ fn render_views(schema: &str, selection: &[&str], settings: Settings) -> Result<
                 .ok_or_else(|| TestError::MissingView((*name).to_owned()))
         })
         .collect::<Result<Vec<_>, TestError>>()?;
-    Ok(sql2mermaid::diagram(&database, views, settings)?.to_string())
+    Ok(sql2mermaid::diagram(&database, views, settings, &[])?.to_string())
 }
 
 #[test]
@@ -169,7 +170,7 @@ fn sequences_are_neither_drawn_nor_read() -> Result<(), TestError> {
         .chain(database.sequences().map(Relation::Sequence))
         .collect::<Vec<_>>();
     assert_eq!(
-        sql2mermaid::diagram(&database, selection, Settings::default())?.to_string(),
+        sql2mermaid::diagram(&database, selection, Settings::default(), &[])?.to_string(),
         format!(
             "{HEADER}{VIEW_CLASS}  v0[\"next_ticket (view)\"] {{\n      computed n\n  }}\n  class v0 view\n"
         )
